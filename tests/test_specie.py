@@ -49,16 +49,15 @@ class TestSpecieProperties:
 
     def test_resname_default_from_formula(self, water_atoms):
         s = Specie(water_atoms)
-        assert isinstance(s.resname, str)
-        assert len(s.resname) <= 4
+        assert s.resname == water_atoms.get_chemical_formula()
 
     def test_resname_custom(self, water_atoms):
         s = Specie(water_atoms, name="WAT")
         assert s.resname == "WAT"
 
-    def test_resname_truncated_to_4(self, water_atoms):
+    def test_long_resname_preserved(self, water_atoms):
         s = Specie(water_atoms, name="TOOLONG")
-        assert s.resname == "TOOL"
+        assert s.resname == "TOOLONG"
 
     def test_charges_set(self, water_atoms):
         charges = [-0.83, 0.415, 0.415]

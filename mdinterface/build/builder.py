@@ -132,6 +132,7 @@ class SimCell:
         self._ysize = ysize
         self._layers: List[Compartment] = []
         self._all_species: List[Any] = []
+        self._definitions: dict = {}
         self._universe: Optional[mda.Universe] = None
         
         log_banner(logger, "mdinterface :: SimCell", f"version {_get_mdi_version()}")
@@ -153,11 +154,12 @@ class SimCell:
             Number of unit-cell layers to stack along Z.
         """
         slab_sp = species.copy()
+        key = slab_sp._definition_key()
         slab_idx = sum(1 for lay in self._layers if isinstance(lay, SlabCompartment))
         suffix = f"_s{slab_idx}"
         for atom in slab_sp._stype:
             atom.set_label(atom.label + suffix)
-        self._register(slab_sp)
+        self._register(slab_sp, keys=[key])
         self._layers.append(SlabCompartment(species=slab_sp, nlayers=nlayers, label="slab"))
         logger.info("  + slab     %s,  %d layer(s)",
                     getattr(slab_sp, "resname", "?"), nlayers)
@@ -182,11 +184,12 @@ class SimCell:
             Number of repeat units to stack along Z (usually 1).
         """
         slab_sp = species.copy()
+        key = slab_sp._definition_key()
         slab_idx = sum(1 for lay in self._layers if isinstance(lay, SlabCompartment))
         suffix = f"_s{slab_idx}"
         for atom in slab_sp._stype:
             atom.set_label(atom.label + suffix)
-        self._register(slab_sp)
+        self._register(slab_sp, keys=[key])
         self._layers.append(SlabCompartment(species=slab_sp, nlayers=nlayers, label="prebuilt"))
         logger.info("  + prebuilt %s,  %d layer(s)",
                     getattr(slab_sp, "resname", "?"), nlayers)
@@ -393,9 +396,8 @@ class SimCell:
         xsize, ysize, cell_ref, do_match = self._resolve_xy(match_cell)
         xsize, ysize = self._fit_slabs(xsize, ysize, cell_ref)
 
-        all_sp_univs = [sp.to_universe() for sp in self._all_species]
         system, zdim, first_layer_zdim = self._stack_layers(
-            xsize, ysize, all_sp_univs, padding, layered, do_match
+            xsize, ysize, padding, layered, do_match
         )
 
         system.dimensions = [xsize, ysize, zdim] + [90, 90, 90]
@@ -759,7 +761,6 @@ class SimCell:
         self,
         xsize: float,
         ysize: float,
-        all_sp_univs: list,
         padding: float,
         layered: bool,
         do_match: bool,
@@ -787,8 +788,7 @@ class SimCell:
                 name  = getattr(layer.species, "resname", "?")
                 log_subheader(logger, f"Layer {tag}")
                 logger.info("  >> %s: %s,  %d layer(s)", layer.label, name, layer.nlayers)
-                slab_u = layer.build(xsize, ysize, all_sp_univs,
-                                     layered=layered, do_match=do_match)
+                slab_u = layer.build(xsize, ysize, layered=layered, do_match=do_match)
                 zdim_before = zdim
                 system, zdim = add_component(system, slab_u, zdim, padding=padding)
                 sx, sy, sz = slab_u.dimensions[:3]
@@ -810,7 +810,7 @@ class SimCell:
                 logger.info("  >> solvent: %s", solv_names)
                 if layer.density is not None:
                     logger.info("  >> density: %.2f g/cm³", layer.density)
-                solv_box = layer.build(xsize, ysize, all_sp_univs)
+                solv_box = layer.build(xsize, ysize)
                 if solv_box is not None:
                     zdim_before = zdim
                     system, zdim = add_component(system, solv_box, zdim, padding=padding)
@@ -947,10 +947,21 @@ class SimCell:
         logger.info("  >> axis permuted Z -> %s", stack_axis.upper())
         return system, new_xsize, new_ysize
 
-    def _register(self, *species: Any) -> None:
-        """Add species to the global registry if not already present."""
+    def _register(self, *species: Any, keys: Optional[List[Any]] = None) -> None:
+        """Add species to the registry, rejecting a name used by a different species definition."""
+        species = [sp for sp in species if sp is not None]
+        if keys is None:
+            keys = [sp._definition_key() for sp in species]
+        definitions = dict(self._definitions)
+        for sp, key in zip(species, keys):
+            if definitions.setdefault(sp.resname, key) != key:
+                raise ValueError(
+                    f"Species name {sp.resname!r} is already used by a different species in this "
+                    "SimCell. Give each distinct species its own name, e.g. Specie(..., name='ETOH')."
+                )
+        self._definitions = definitions
         for sp in species:
-            if sp is not None and not any(s is sp for s in self._all_species):
+            if not any(s is sp for s in self._all_species):
                 self._all_species.append(sp)
 
     @staticmethod

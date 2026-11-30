@@ -26,7 +26,7 @@ class Compartment(ABC):
     """One layer of a SimCell."""
 
     @abstractmethod
-    def build(self, xsize: float, ysize: float, all_sp_univs: list,
+    def build(self, xsize: float, ysize: float,
               layered: bool = False, do_match: bool = True) -> Optional[mda.Universe]:
         """Return this layer's assembled Universe, or None."""
         raise NotImplementedError
@@ -41,7 +41,7 @@ class SlabCompartment(Compartment):
     _slab: Any = field(default=None, repr=False, compare=False)
     _native_xy: Optional[tuple] = field(default=None, repr=False, compare=False)
 
-    def build(self, xsize, ysize, all_sp_univs, layered=False, do_match=True):
+    def build(self, xsize, ysize, layered=False, do_match=True):
         if self._slab is None:
             return None
         return self._slab.to_universe(
@@ -54,7 +54,7 @@ class VacuumCompartment(Compartment):
     """An empty vacuum gap; never packed via PACKMOL."""
     zdim: float = 0.0
 
-    def build(self, xsize, ysize, all_sp_univs, layered=False, do_match=True):
+    def build(self, xsize, ysize, layered=False, do_match=True):
         return None
 
 
@@ -76,7 +76,7 @@ class SolventCompartment(Compartment):
     regions: List[FilledRegion] = field(default_factory=list)
     seed: Optional[int] = None
 
-    def build(self, xsize, ysize, all_sp_univs, layered=False, do_match=True):
+    def build(self, xsize, ysize, layered=False, do_match=True):
         eff_zdim = self.zdim * self.dilate
         eff_rho = self.density / self.dilate if self.density is not None else None
 
@@ -89,7 +89,6 @@ class SolventCompartment(Compartment):
             )
 
         return make_solvent_box(
-            species=all_sp_univs,
             solvent=self.solvent or None,
             solute=self.solute or None,
             volume=[xsize, ysize, eff_zdim],

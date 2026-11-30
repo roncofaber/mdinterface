@@ -21,6 +21,8 @@ simbox = SimCell(xysize=[15, 15], verbose=True)
 
 You can add any type of layer to your system with the following methods. Call them in the order you want them along the stacking axis.
 
+A species name identifies one species definition within a `SimCell`. Copies of the same species can appear in several layers, but adding a different species under a name that is already in use raises `ValueError`. Default names are full chemical formulas, so isomers such as ethanol and dimethyl ether need explicit names, for example `Specie(smiles="CCO", name="ETOH")`.
+
 ### `add_slab(species, nlayers)`
 
 Adds a periodic solid layer by tiling a unit-cell `Specie` in XY. The number of repeats is chosen to cover the requested `xysize`; the actual XY cell is then set by the tiled footprint (an integer multiple of the unit cell). `nlayers` controls how many unit-cell layers are stacked along Z.

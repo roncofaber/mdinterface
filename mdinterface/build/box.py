@@ -12,6 +12,7 @@ from typing import List, Optional, Union, Tuple, Any
 from mdinterface.io.packmol import header, box_place, fix_place, structure_place
 
 import logging
+import numbers
 import os
 import shutil
 import tempfile
@@ -45,10 +46,21 @@ def _indent_constraints(lines):
 
 
 def _write_packmol_template(specie, path):
-    """Write a Specie's positions/resname to a PDB template for a PACKMOL structure block."""
+    """Write a Specie's positions to a PDB template for a PACKMOL structure block."""
     atoms = specie.atoms.copy()
-    atoms.set_array("residuenames", np.array([specie.resname] * len(atoms), dtype=object))
+    # Packed molecules are matched to species by order, so the PDB residue name is only a placeholder.
+    atoms.set_array("residuenames", np.array(["MOL"] * len(atoms), dtype=object))
     ase.io.write(path, atoms, format="proteindatabank")
+
+
+def _molecule_count(instruction):
+    """Return how many molecules a packing instruction places."""
+    count, kind = instruction[1], instruction[2]
+    if kind in ("fixed", "zfixed"):
+        return 1
+    if isinstance(count, bool) or not isinstance(count, numbers.Integral) or count < 0:
+        raise ValueError(f"Molecule count must be a non-negative integer, got {count!r}.")
+    return int(count)
 
 
 def populate_box(
@@ -138,9 +150,8 @@ def populate_box(
                 typ = instruction[2]
                 custom_bounds = instruction[3] if len(instruction) > 3 else None
 
-                if isinstance(rep, int):
-                    if not rep:
-                        continue
+                if _molecule_count(instruction) == 0:
+                    continue
 
                 if typ == "box":  # normal add, optionally with extra "outside" constraints
                     bounds = custom_bounds if custom_bounds is not None else box

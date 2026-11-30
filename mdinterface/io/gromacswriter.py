@@ -108,26 +108,12 @@ def _write_atomtypes(stream, records):
     stream.write("\n")
 
 
-def _species_signature(specie):
-    interactions = []
-    for name, key in (("bonds", "_btype"), ("angles", "_atype"),
-                      ("dihedrals", "_dtype"), ("impropers", "_itype")):
-        indices, types = getattr(specie, name)
-        parameters = getattr(specie, key)
-        interactions.append(tuple((tuple(ids), tuple(parameters[tid].values))
-                                  for ids, tid in zip(indices, types)))
-    return (tuple(specie.get_atom_types()), tuple(specie._sids),
-            tuple(specie.atoms.numbers), tuple(specie.atoms.get_masses()),
-            tuple(specie.charges), tuple(_atomtype_records([specie]).items()),
-            tuple(interactions))
-
-
 def _prepare_species(species, universe):
     unique = {}
     signatures = {}
     for specie in species:
         _validate_specie(specie)
-        signature = _species_signature(specie)
+        signature = specie._definition_key()
         if specie.resname in signatures and signatures[specie.resname] != signature:
             raise ValueError(f"Conflicting GROMACS molecule definitions for {specie.resname!r}; use distinct species names.")
         unique[specie.resname] = specie

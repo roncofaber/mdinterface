@@ -181,7 +181,6 @@ class TestMakeSolventBoxRegions:
 
         pocket = Sphere(center=(10.0, 10.0, 15.0), radius=4.0)
         universe = make_solvent_box(
-            species=[water.to_universe(), na.to_universe()],
             solvent=water,
             solute=None,
             volume=[20.0, 20.0, 30.0],
@@ -204,7 +203,6 @@ class TestMakeSolventBoxRegions:
 
         pocket = Sphere(center=(10.0, 10.0, 15.0), radius=4.0)
         universe = make_solvent_box(
-            species=[water.to_universe(), na.to_universe()],
             solvent=water,
             solute=None,
             volume=[20.0, 20.0, 30.0],
@@ -230,7 +228,6 @@ class TestMakeSolventBoxRegions:
         filled.conmodel = {0: ([0, 1], [1, 1])}
         with pytest.raises(ValueError, match="conmodel is not yet supported"):
             make_solvent_box(
-                species=[water.to_universe(), na.to_universe()],
                 solvent=water, solute=None, volume=[20.0, 20.0, 30.0], density=1.0,
                 nsolute=None, concentration=None, conmodel=None, solute_pos=None,
                 nsolvent=None, regions=[filled],
@@ -243,7 +240,6 @@ class TestMakeSolventBoxRegions:
         pocket = Sphere(center=(2.0, 2.0, 2.0), radius=10.0)
         with pytest.raises(ValueError, match="extends outside"):
             make_solvent_box(
-                species=[water.to_universe(), na.to_universe()],
                 solvent=water, solute=None, volume=[20.0, 20.0, 30.0], density=1.0,
                 nsolute=None, concentration=None, conmodel=None, solute_pos=None,
                 nsolvent=None, regions=[pocket.fill(na, nsolvent=1)],
@@ -257,7 +253,6 @@ class TestMakeSolventBoxRegions:
         r2 = Sphere(center=(10.0, 10.0, 15.0), radius=4.0)
         with pytest.warns(UserWarning, match="overlapping"):
             make_solvent_box(
-                species=[water.to_universe(), na.to_universe()],
                 solvent=water, solute=None, volume=[20.0, 20.0, 30.0], density=1.0,
                 nsolute=None, concentration=None, conmodel=None, solute_pos=None,
                 nsolvent=None, regions=[r1.fill(na, nsolvent=1), r2.fill(na, nsolvent=1)],
@@ -271,7 +266,6 @@ class TestMakeSolventBoxRegions:
         inner = Sphere(center=(10.0, 10.0, 15.0), radius=2.0)
         outer_fr = outer.fill(na, nsolvent=3, regions=[inner.fill(cl, nsolvent=2)])
         universe = make_solvent_box(
-            species=[water.to_universe(), na.to_universe(), cl.to_universe()],
             solvent=water, solute=None, volume=[20.0, 20.0, 30.0], density=1.0,
             nsolute=None, concentration=None, conmodel=None, solute_pos=None,
             nsolvent=None, regions=[outer_fr],
@@ -290,7 +284,6 @@ class TestMakeSolventBoxRegions:
         inner = Sphere(center=(10.0, 10.0, 15.0), radius=2.0)
         outer_fr = outer.fill(na, nsolvent=3, regions=[inner.fill(cl, nsolvent=2)])
         universe = make_solvent_box(
-            species=[water.to_universe(), na.to_universe(), cl.to_universe()],
             solvent=water, solute=None, volume=[20.0, 20.0, 30.0], density=1.0,
             nsolute=None, concentration=None, conmodel=None, solute_pos=None,
             nsolvent=None, regions=[outer_fr],
@@ -310,7 +303,6 @@ class TestMakeSolventBoxRegions:
         outer_fr = outer.fill(na, nsolvent=1, regions=[inner.fill(cl, nsolvent=1)])
         with pytest.raises(ValueError, match="extends outside"):
             make_solvent_box(
-                species=[water.to_universe(), na.to_universe(), cl.to_universe()],
                 solvent=water, solute=None, volume=[20.0, 20.0, 30.0], density=1.0,
                 nsolute=None, concentration=None, conmodel=None, solute_pos=None,
                 nsolvent=None, regions=[outer_fr],
@@ -385,7 +377,6 @@ class TestMakeSolventBoxRandomRegion:
 
         pocket = Sphere(center="random", radius=3.0)
         universe = make_solvent_box(
-            species=[water.to_universe(), na.to_universe()],
             solvent=water, solute=None, volume=[20.0, 20.0, 30.0], density=1.0,
             nsolute=None, concentration=None, conmodel=None, solute_pos=None,
             nsolvent=None, regions=[pocket.fill(na, nsolvent=3)], seed=7,
@@ -465,3 +456,15 @@ def test_public_nested_region_rejects_escape():
                     regions=[Sphere((10, 10, 10), 5).fill(regions=[child])])
     with pytest.raises(ValueError, match="extends outside"):
         box.build()
+
+
+def test_packmol_output_mismatch_raises(monkeypatch, water):
+    import ase
+    from mdinterface.build import solvent
+
+    monkeypatch.setattr(solvent, "populate_box", lambda *args, **kwargs: ase.Atoms("Na2"))
+    with pytest.raises(RuntimeError, match="do not match species"):
+        solvent.make_solvent_box(
+            solvent=water, solute=None, volume=[20.0, 20.0, 20.0], density=None,
+            nsolute=None, concentration=None, conmodel=None, solute_pos=None, nsolvent=1,
+        )

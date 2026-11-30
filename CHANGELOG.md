@@ -4,6 +4,15 @@ All notable changes to mdinterface are documented here.
 
 ## [Unreleased]
 
+### Changed
+- `Specie` names are no longer truncated to 4 characters, so default names are the full chemical formula.
+- `make_solvent_box()` no longer accepts `species` and takes keyword arguments only.
+
+### Fixed
+- `SimCell.build()` assigns packed molecules to species by packing order, so molecules no longer receive another species' topology when names coincide.
+- `SimCell.build()` raises an error when PACKMOL output does not match the packing instructions instead of silently dropping molecules.
+- `SimCell` layer methods raise `ValueError` when a different species reuses a name already in the cell.
+
 ## [2.0.1] - 2026-09-28
 
 Fixes GROMACS topology generation and validation for single- and multi-species systems, with LAMMPS/GROMACS energy and force regression coverage. Charge audits now report numerical noise near zero as `0.0` without changing atomic partial charges.

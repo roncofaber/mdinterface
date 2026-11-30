@@ -83,8 +83,9 @@ class Specie(object):
         Scale factor applied to covalent radii when building the bond graph.
         Increase slightly for flexible molecules with long bonds.
     name : str, optional
-        Residue name (truncated to 4 characters for PACKMOL compatibility).
-        Defaults to the chemical formula.
+        Residue name identifying this species in assembled systems and
+        exported files. Defaults to the chemical formula. Distinct species
+        added to the same SimCell must have distinct names.
     lammps_data : str, optional
         Path to a LAMMPS data file.  When provided, geometry and topology are
         read from this file and all other structural arguments are ignored.
@@ -179,13 +180,7 @@ class Specie(object):
         # assign name
         if name is None:
             name = atoms.get_chemical_formula()
-        if len(name) > 4:
-            logger.warning(
-                "Resname '%s' is longer than 4 characters and will be "
-                "truncated to '%s'. PACKMOL requires resnames <= 4 chars.",
-                name, name[:4],
-            )
-        self.resname = name[:4]
+        self.resname = name
         
         # set up atoms and generate graph of specie
         self.set_atoms(atoms, cutoff, prune_z=prune_z)
@@ -380,6 +375,27 @@ class Specie(object):
             
     def copy(self):
         return copy.deepcopy(self)
+
+    def _definition_key(self):
+        """Return a comparable description of this species, excluding coordinates."""
+        labels, indices = self.get_atom_types(return_index=True)
+        atoms = tuple(
+            (str(label), int(number), float(mass), float(charge),
+             self._stype[index].eps, self._stype[index].sig)
+            for label, index, number, mass, charge in zip(
+                labels, indices, self.atoms.numbers, self.atoms.get_masses(), self.charges)
+        )
+        edges = tuple(sorted(tuple(sorted((int(a), int(b)))) for a, b in self.graph.edges))
+        interactions = []
+        for name, key in (("bonds", "_btype"), ("angles", "_atype"),
+                          ("dihedrals", "_dtype"), ("impropers", "_itype")):
+            members, types = getattr(self, name)
+            parameters = getattr(self, key)
+            interactions.append(tuple(
+                (tuple(int(i) for i in ids), tuple(parameters[tid].values))
+                for ids, tid in zip(members, types)
+            ))
+        return atoms, edges, tuple(interactions)
     
     @property
     def charges(self):

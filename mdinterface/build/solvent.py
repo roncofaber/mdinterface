@@ -17,7 +17,7 @@ import numpy as np
 import MDAnalysis as mda
 from ase import units
 
-from mdinterface.build.box import populate_box
+from mdinterface.build.box import populate_box, _molecule_count
 from mdinterface.build.continuum2sim import discretize_concentration
 from mdinterface.build.regions import Region, Box, _contains_region
 
@@ -401,22 +401,41 @@ def _region_instructions(fr, parent_bounds, rng):
     return instructions
 
 
-def _iter_packed_residues(packed):
-    """Yield (resname, positions) for each residue in a PACKMOL-packed ase.Atoms object.
+def _assemble_packed(packed, instructions):
+    """Assign PACKMOL output atoms to the species of the instructions that placed them.
 
-    PACKMOL's ``resnumbers 2`` directive assigns strictly increasing residue
-    numbers across the whole output, so a change in residue number always
-    marks a new molecule instance.
+    PACKMOL writes molecules in the order of its structure blocks, so each
+    instruction's molecules occupy the next consecutive block of atoms.
     """
-    resnames = packed.arrays["residuenames"]
-    resnums = packed.arrays["residuenumbers"]
-    positions = packed.positions
-    n = len(packed)
+    symbols = packed.get_chemical_symbols()
+    templates = {}
+    molecules = []
     start = 0
-    for i in range(1, n + 1):
-        if i == n or resnums[i] != resnums[start]:
-            yield resnames[start], positions[start:i]
-            start = i
+    for instruction in instructions:
+        count = _molecule_count(instruction)
+        if count == 0:
+            continue
+        specie = instruction[0]
+        if id(specie) not in templates:
+            templates[id(specie)] = specie.to_universe()
+        template = templates[id(specie)]
+        expected = specie.atoms.get_chemical_symbols()
+        for _ in range(count):
+            stop = start + len(expected)
+            if symbols[start:stop] != expected:
+                raise RuntimeError(
+                    f"PACKMOL output atoms {start + 1}-{stop} do not match species "
+                    f"{specie.resname!r} from the packing instructions."
+                )
+            molecule = template.copy()
+            molecule.atoms.positions = packed.positions[start:stop]
+            molecules.append(molecule.atoms)
+            start = stop
+    if start != len(packed):
+        raise RuntimeError(
+            f"PACKMOL output has {len(packed)} atoms, but the packing instructions account for {start}."
+        )
+    return molecules
 
 
 # ---------------------------------------------------------------------------
@@ -424,7 +443,7 @@ def _iter_packed_residues(packed):
 # ---------------------------------------------------------------------------
 
 def make_solvent_box(
-    species: List[Any],
+    *,
     solvent: Optional[Any],
     solute: Optional[List[Any]],
     volume: List[float],
@@ -444,8 +463,6 @@ def make_solvent_box(
 
     Parameters
     ----------
-    species : list
-        All registered species (used for topology look-up after PACKMOL).
     solvent : Specie, list of Specie, or None
         Solvent molecule(s). Pass a list for mixed-solvent boxes.
     solute : list of Specie or None
@@ -541,16 +558,7 @@ def make_solvent_box(
     if packed is None:
         return None
 
-    species_dict = {specie.residues.resnames[0]: specie for specie in species}
-
-    alist = []
-    for resname, positions in _iter_packed_residues(packed):
-        if resname in species_dict:
-            nmol = species_dict[resname].copy()
-            nmol.atoms.positions = positions
-            alist.append(nmol.atoms)
-
-    solution = mda.Merge(*alist)
+    solution = mda.Merge(*_assemble_packed(packed, instructions))
     solution.dimensions = volume + [90, 90, 90]
 
     return solution
