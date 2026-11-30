@@ -8,6 +8,10 @@ All notable changes to mdinterface are documented here.
 - `read_lammps_data_file()` reads atomic-style files and five-term `multi/harmonic` dihedrals, so mdinterface exports, including the `Graphene` database entry, can be read back.
 
 ### Changed
+- mdinterface requires Python 3.11 or newer.
+- Minimum dependency versions are raised to tested releases: MDAnalysis 2.7.0, ASE 3.23.0, NumPy 1.23.2 and NetworkX 2.6.2.
+- SciPy 1.9.2 or newer is a declared dependency; it was previously installed only through ASE and MDAnalysis.
+- The unneeded `configparser` backport is no longer installed.
 - `Specie` names are no longer truncated to 4 characters, so default names are the full chemical formula.
 - `make_solvent_box()` no longer accepts `species` and takes keyword arguments only.
 - `SimCell.write_lammps()` labels data-file sections with style comments such as `Atoms # full`, `Bond Coeffs # harmonic` and `Dihedral Coeffs # opls`, so files identify their parameter format.

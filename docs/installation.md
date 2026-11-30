@@ -2,9 +2,9 @@
 
 ## Requirements
 
-- **Python** 3.10-3.14
+- **Python** 3.11-3.14
 
-Core dependencies are handled automatically by `pip`, including RDKit and the upstream PACKMOL package and executable. See [requirements.txt](https://github.com/roncofaber/mdinterface/blob/main/requirements.txt).
+Core dependencies are handled automatically by `pip`, including RDKit and the upstream PACKMOL package and executable. They are declared in [pyproject.toml](https://github.com/roncofaber/mdinterface/blob/main/pyproject.toml).
 
 ## Installing mdinterface
 
@@ -90,7 +90,7 @@ mamba env create -f environment-full.yml
 mamba activate mdinterface-full
 ```
 
-This installs Python 3.12, the local mdinterface checkout, the mdinterface-compatible LigParGen fork, Open Babel, AmberTools, OpenFF Toolkit and Interchange, CPU-only NAGL and PyTorch, PACKMOL, the test suite, and documentation tooling. The full environment uses Python 3.12 and NumPy 1.x to satisfy the current AmberTools dependency stack, while the core mdinterface package continues to support Python 3.10-3.14. BOSS is not included and must still be configured through `BOSSdir`.
+This installs Python 3.12, the local mdinterface checkout, the mdinterface-compatible LigParGen fork, Open Babel, AmberTools, OpenFF Toolkit and Interchange, CPU-only NAGL and PyTorch, PACKMOL, the test suite, and documentation tooling. The full environment uses Python 3.12 and NumPy 1.x to satisfy the current AmberTools dependency stack, while the core mdinterface package continues to support Python 3.11-3.14. BOSS is not included and must still be configured through `BOSSdir`.
 
 If LigParGen is cloned next to mdinterface, replace the installed Git version with the local checkout for development:
 

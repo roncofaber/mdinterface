@@ -1,8 +1,0 @@
-mdanalysis>=2.0.0
-ase>=3.22.0
-numpy>=1.20.0
-networkx>=2.5
-platformdirs>=2.0.0
-configparser>=5.0.0
-packmol>=21.2.3
-rdkit>=2024.3.5

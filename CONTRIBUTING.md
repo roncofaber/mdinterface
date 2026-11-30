@@ -49,6 +49,8 @@ Tests marked `integration` execute PACKMOL. Run only unit tests with `pytest -q 
 
 Generate an informational coverage report with `pytest -q --cov=mdinterface --cov-report=term-missing`. The project does not currently enforce a coverage threshold.
 
+CI also runs the suite on Python 3.11 with the lowest dependency versions allowed by `pyproject.toml`. Reproduce it with `uv pip install --resolution lowest-direct -e .[test]` in a fresh environment before changing a version floor.
+
 ## Documentation
 
 Install the documentation dependencies and build the site with warnings treated strictly:

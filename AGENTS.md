@@ -4,7 +4,7 @@
 
 - Package: `mdinterface`
 - Main branch: `main`
-- Supported Python: 3.10-3.14
+- Supported Python: 3.11-3.14
 - License: Apache-2.0
 - Core stack: ASE, MDAnalysis, NetworkX, NumPy, RDKit, and PACKMOL
 - Main pipeline: `SimCell` to PACKMOL to `ase.Atoms` or `MDAnalysis.Universe` to `write_lammps()` or `write_gromacs()`
@@ -102,7 +102,7 @@ Follow `docs/development/releasing.md` for releases. Do not commit, push, tag, p
 ## Optional integrations
 
 - LigParGen requires a BOSS backend configured through the platform-specific `mdinterface` configuration directory.
-- `environment-full.yml` provides the reproducible Python 3.12 and NumPy 1.x development stack required by the current AmberTools dependencies for LigParGen and OpenFF work. The core package separately supports Python 3.10-3.14. The environment installs the public LigParGen fork, AmberTools, Open Babel, OpenFF Toolkit and Interchange, and CPU-only NAGL and PyTorch, but never BOSS.
+- `environment-full.yml` provides the reproducible Python 3.12 and NumPy 1.x development stack required by the current AmberTools dependencies for LigParGen and OpenFF work. The core package separately supports Python 3.11-3.14. The environment installs the public LigParGen fork, AmberTools, Open Babel, OpenFF Toolkit and Interchange, and CPU-only NAGL and PyTorch, but never BOSS.
 - The `boss-container` repository distributes build recipes only. User-built images contain the user's licensed BOSS files and must not be treated as redistributable project artifacts.
 - OpenFF packages are currently distributed through conda-forge rather than PyPI. Keep OpenFF optional and do not add it to the core pip dependency set.
 - RESP work requires PySCF, PyMBXAS, and gpu4pyscf. The GPU package is platform-specific and is not installed by the `resp` extra.

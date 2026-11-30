@@ -227,7 +227,8 @@ def test_lammps_data_rejects_unsupported_content(tmp_path, old, new, match):
         Specie(lammps_data=path)
 
 
-def test_lammps_data_without_pair_coeffs_loads_unset(tmp_path, caplog):
+def test_lammps_data_without_pair_coeffs_loads_unset(tmp_path, caplog, monkeypatch):
+    monkeypatch.setattr(logging.getLogger("mdinterface"), "propagate", True)
     path, text = _water_data(tmp_path)
     head, rest = text.split("Pair Coeffs", 1)
     path.write_text(head + rest[rest.index("Bond Coeffs"):])

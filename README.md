@@ -24,7 +24,7 @@
 
 ## Requirements
 
-Mandatory dependencies are declared in [pyproject.toml](pyproject.toml). `pip install mdinterface` installs them automatically, including RDKit and the upstream PACKMOL package and executable; [requirements.txt](requirements.txt) is a convenience list of the same core dependencies.
+Mandatory dependencies are declared in [pyproject.toml](pyproject.toml). `pip install mdinterface` installs them automatically, including RDKit and the upstream PACKMOL package and executable.
 
 ### Optional packages
 
@@ -67,7 +67,7 @@ The container recipe does not distribute BOSS. Each licensed user builds a priva
 
 #### Full parameterization development environment
 
-The reproducible development environment combines mdinterface, LigParGen, Open Babel, AmberTools, and the CPU-only OpenFF stack. It uses Python 3.12 and NumPy 1.x to satisfy the current AmberTools dependency stack; the core package still supports Python 3.10-3.14.
+The reproducible development environment combines mdinterface, LigParGen, Open Babel, AmberTools, and the CPU-only OpenFF stack. It uses Python 3.12 and NumPy 1.x to satisfy the current AmberTools dependency stack; the core package still supports Python 3.11-3.14.
 
 ```bash
 mamba env create -f environment-full.yml
@@ -88,7 +88,7 @@ pip install fairchem-core
 
 ## Installation
 
-- **Python** 3.10-3.14
+- **Python** 3.11-3.14
 
 ```bash
 # Stable release

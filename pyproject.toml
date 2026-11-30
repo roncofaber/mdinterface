@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools >= 61.0.0", "wheel"]
+requires = ["setuptools >= 77.0.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -10,13 +10,12 @@ authors = [
 ]
 readme = "README.md"
 license = "Apache-2.0"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -29,12 +28,12 @@ keywords = ["molecular dynamics", "simulation", "interface", "chemistry", "mater
 dynamic = ["version"]
 
 dependencies = [
-    "mdanalysis>=2.0.0",
-    "ase>=3.22.0",
-    "numpy>=1.20.0",
-    "networkx>=2.5",
+    "mdanalysis>=2.7.0",
+    "ase>=3.23.0",
+    "numpy>=1.23.2",
+    "scipy>=1.9.2",
+    "networkx>=2.6.2",
     "platformdirs>=2.0.0",
-    "configparser>=5.0.0",
     "packmol>=21.2.3",
     "rdkit>=2024.3.5",
 ]
@@ -58,9 +57,7 @@ test = [
     "pytest-cov>=4",
 ]
 all = [
-    "pyscf>=2.0.0",
-    "pymbxas",
-    "fairchem-core",
+    "mdinterface[resp,aimd]",
 ]
 
 [tool.setuptools]
