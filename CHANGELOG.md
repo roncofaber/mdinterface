@@ -12,6 +12,7 @@ All notable changes to mdinterface are documented here.
 - `SimCell.build()` assigns packed molecules to species by packing order, so molecules no longer receive another species' topology when names coincide.
 - `SimCell.build()` raises an error when PACKMOL output does not match the packing instructions instead of silently dropping molecules.
 - `SimCell` layer methods raise `ValueError` when a different species reuses a name already in the cell.
+- Repeated `SimCell.build()` calls tile and size the cell from the requested `xysize` instead of the previous build's final, possibly axis-permuted, dimensions.
 
 ## [2.0.1] - 2026-09-28
 

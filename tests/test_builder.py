@@ -471,3 +471,17 @@ def test_center_places_first_slab_at_box_midpoint(axis, index, center):
     length = box.universe.dimensions[index]
     expected = length / 2 if center else (length - 30) / 2
     assert (positions.min() + positions.max()) / 2 == pytest.approx(expected)
+
+
+@pytest.mark.integration
+def test_rebuild_uses_requested_xysize():
+    from mdinterface.database import Metal111
+
+    box = SimCell(xysize=[15, 15], verbose=False)
+    box.add_slab(Metal111("Au"), nlayers=3)
+    box.add_solvent(Water(), nsolvent=20, zdim=12)
+    box.build(stack_axis="y")
+    dimensions, n_atoms = box.universe.dimensions.copy(), len(box.universe.atoms)
+    box.build(stack_axis="y")
+    np.testing.assert_allclose(box.universe.dimensions, dimensions)
+    assert len(box.universe.atoms) == n_atoms

@@ -427,8 +427,6 @@ class SimCell:
             system, xsize, ysize = self._apply_stack_axis(system, xsize, ysize, zdim, stack_axis)
 
         self._universe = system
-        self._xsize = xsize
-        self._ysize = ysize
         
         return
 
