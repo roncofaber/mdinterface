@@ -453,7 +453,8 @@ class SimCell:
         filename : str
             Output file path.
         atom_style : str
-            LAMMPS atom style (``"full"`` or ``"atomic"``).
+            LAMMPS atom style, ``"full"`` or ``"atomic"``. Atomic exports
+            contain no charges or bonded topology.
         write_coeff : bool
             Whether to write force-field coefficient blocks.
         metadata : str, optional
@@ -469,13 +470,13 @@ class SimCell:
         """
         if self._universe is None:
             raise RuntimeError("Call build() before write_lammps().")
+        if atom_style not in {"full", "atomic"}:
+            raise ValueError(f"atom_style must be 'full' or 'atomic', got {atom_style!r}.")
         if metadata is not None:
             if Path(metadata).resolve() == Path(filename).resolve():
                 raise ValueError("Metadata and LAMMPS data paths must differ.")
             if Path(metadata).exists():
                 raise FileExistsError(metadata)
-            if atom_style not in {"full", "atomic"}:
-                raise ValueError("Metadata supports full or atomic exports.")
             if not hasattr(self._universe.atoms, "elements"):
                 raise ValueError("Metadata requires explicit atom elements.")
             if atom_style == "full" and not hasattr(self._universe.atoms, "charges"):
@@ -500,7 +501,7 @@ class SimCell:
         logger.info("  >> LAMMPS data file: %s  (style=%s,  coeff=%s)", filename, atom_style, write_coeff)
         system = self._universe.copy()
 
-        if not write_coeff:
+        if not write_coeff or atom_style == "atomic":
             for attr in ["bonds", "angles", "dihedrals", "impropers"]:
                 try:
                     system.del_TopologyAttr(attr)

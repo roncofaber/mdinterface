@@ -4,14 +4,23 @@ All notable changes to mdinterface are documented here.
 
 ## [Unreleased]
 
+### Added
+- `read_lammps_data_file()` reads atomic-style files and five-term `multi/harmonic` dihedrals, so mdinterface exports, including the `Graphene` database entry, can be read back.
+
 ### Changed
 - `Specie` names are no longer truncated to 4 characters, so default names are the full chemical formula.
 - `make_solvent_box()` no longer accepts `species` and takes keyword arguments only.
+- `SimCell.write_lammps()` labels data-file sections with style comments such as `Atoms # full`, `Bond Coeffs # harmonic` and `Dihedral Coeffs # opls`, so files identify their parameter format.
+- `read_lammps_data_file()` loads files without coefficient sections, such as `write_data ... nocoeff` output, with those parameters unset and a logged warning.
 
 ### Fixed
 - `SimCell.build()` assigns packed molecules to species by packing order, so molecules no longer receive another species' topology when names coincide.
 - `SimCell.build()` raises an error when PACKMOL output does not match the packing instructions instead of silently dropping molecules.
 - `SimCell` layer methods raise `ValueError` when a different species reuses a name already in the cell.
+- `Specie(lammps_data=...)` and `read_lammps_data_file()` read LAMMPS `write_data` files, including section style comments, velocities, type labels, `PairIJ Coeffs` and atoms not sorted by ID.
+- `read_lammps_data_file()` raises `ValueError` for unsupported sections, styles or coefficient layouts, including OpenFF Fourier torsions, instead of misreading them.
+- `SimCell.write_lammps(atom_style="atomic")` omits bonded topology and bonded coefficients, which LAMMPS rejects for the atomic style.
+- `SimCell.write_lammps()` raises `ValueError` for atom styles other than `full` or `atomic` instead of writing an empty Atoms section.
 - Repeated `SimCell.build()` calls tile and size the cell from the requested `xysize` instead of the previous build's final, possibly axis-permuted, dimensions.
 
 ## [2.0.1] - 2026-09-28

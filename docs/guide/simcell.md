@@ -245,6 +245,8 @@ atoms = simbox.to_ase()
 universe = simbox.universe
 ```
 
+LAMMPS data files label each section with a style comment that describes its parameter format: `Atoms # full` or `Atoms # atomic`, `Pair Coeffs # lj/cut` (epsilon and sigma), `harmonic` bonds and angles, `opls` or five-term `multi/harmonic` dihedrals, and `cvff` impropers. LAMMPS warns when these differ from the styles defined in the input script. The comments do not choose cutoffs, Coulomb treatment or mixing. `atomic` exports contain masses, pair coefficients and positions only, without charges or bonded topology.
+
 ### GROMACS output *(experimental)*
 
 !!! warning

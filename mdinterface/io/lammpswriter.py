@@ -8,6 +8,7 @@ LAMMPS ``full`` (or ``atomic``) atom style, optionally appending a
 force-field coefficient block for direct use with LAMMPS ``include``.
 """
 
+import io
 import logging
 from typing import Dict, List, Optional, Union, TextIO, Any
 import numpy as np
@@ -87,7 +88,7 @@ class DATAWriter(base.WriterBase):
 
     def _write_atoms(self, atoms, data, atom_style):
         self.f.write('\n')
-        self.f.write('Atoms\n')
+        self.f.write(f'Atoms # {atom_style}\n')
         self.f.write('\n')
 
         try:
@@ -229,6 +230,8 @@ class DATAWriter(base.WriterBase):
             optionally move to frame number `frame`
 
         """
+        if atom_style not in ("full", "atomic"):
+            raise ValueError(f"atom_style must be 'full' or 'atomic', got {atom_style!r}.")
         u = selection.universe
         if frame is not None:
             u.trajectory[frame]
@@ -262,7 +265,7 @@ class DATAWriter(base.WriterBase):
             attrs = [('bond', 'bonds'), ('angle', 'angles'),
                 ('dihedral', 'dihedrals'), ('improper', 'impropers')]
 
-            for btype, attr_name in attrs:
+            for btype, attr_name in attrs if atom_style == "full" else []:
                 try:
                     features[btype] = atoms.__getattribute__(attr_name)
                     self.f.write('{:>12d}  {}\n'.format(len(features[btype]),
@@ -349,103 +352,79 @@ def write_lammps_coefficients(
         fout = open(fname, "w")
         remember_to_close = True
 
-    # Write Pair Coefficients
-    fout.write("Pair Coeffs\n\n")
-
     present_types = list(np.unique(system.atoms.types))
-    atom_types = sorted_attributes.get("atoms", [])
+    pair_rows = []
     written = set()
-    for atom in atom_types:
+    for atom in sorted_attributes.get("atoms", []):
         if atom.extended_label not in present_types or atom.extended_label in written:
             continue
         written.add(atom.extended_label)
         idx = present_types.index(atom.extended_label) + 1
-
         eps = atom.eps if atom.eps is not None else 0
         sig = atom.sig if atom.sig is not None else 0
-
-        fout.write("{:>5}    {:>12.8f}    {:>12.8f}  # {}\n".format(
+        pair_rows.append("{:>5}    {:>12.8f}    {:>12.8f}  # {}\n".format(
             idx, eps, sig, atom.extended_label))
+    _write_section(fout, "Pair Coeffs # lj/cut", pair_rows)
 
-    # Write Bond Coefficients
-    bond_types = sorted_attributes.get("bonds", [])
-    if bond_types:
-        fout.write("\n")
-        fout.write("Bond Coeffs\n\n")
-
-    bond_remap = _renumber_bonded_types(system.bonds.types()) if len(system.bonds) else {}
-    written_bonds = set()
-    for bond in bond_types:
-        if int(bond.id) not in bond_remap or bond.id in written_bonds:
-            continue
-        written_bonds.add(bond.id)
-        idx = bond_remap[int(bond.id)]
-
+    bond_rows = []
+    for bond, idx in _present(sorted_attributes, "bonds", system):
         kr = bond.kr if bond.kr is not None else 0
         r0 = bond.r0 if bond.r0 is not None else 0
-
         btype = "{}-{}".format(*bond.symbols)
-
-        fout.write("{:>5}    {:>10.6f}    {:>10.6f}  #  {:<5} | {}\n".format(
+        bond_rows.append("{:>5}    {:>10.6f}    {:>10.6f}  #  {:<5} | {}\n".format(
             idx, kr, r0, btype, bond.resname))
+    _write_section(fout, "Bond Coeffs # harmonic", bond_rows)
 
-    # Write Angle Coefficients
-    angle_types = sorted_attributes.get("angles", [])
-    if angle_types:
-        fout.write("\n")
-        fout.write("Angle Coeffs\n\n")
-
-    angle_remap = _renumber_bonded_types(system.angles.types()) if len(system.angles) else {}
-    written_angles = set()
-    for angle in angle_types:
-        if int(angle.id) not in angle_remap or angle.id in written_angles:
-            continue
-        written_angles.add(angle.id)
-        idx = angle_remap[int(angle.id)]
-
+    angle_rows = []
+    for angle, idx in _present(sorted_attributes, "angles", system):
         kr = angle.kr if angle.kr is not None else 0
         theta0 = angle.theta0 if angle.theta0 is not None else 0
-
         atype = "{}-{}-{}".format(*angle.symbols)
-
-        fout.write("{:>5}    {:>10.6f}    {:>10.6f}  #  {:<8} | {}\n".format(
+        angle_rows.append("{:>5}    {:>10.6f}    {:>10.6f}  #  {:<8} | {}\n".format(
             idx, kr, theta0, atype, angle.resname))
+    _write_section(fout, "Angle Coeffs # harmonic", angle_rows)
 
-    # Write Dihedral Coefficients
-    dihedral_types = sorted_attributes.get("dihedrals", [])
-    if dihedral_types:
-        fout.write("\n")
-        fout.write("Dihedral Coeffs\n\n")
+    dihedral_rows = []
+    terms = set()
+    for dihedral, idx in _present(sorted_attributes, "dihedrals", system):
+        buffer = io.StringIO()
+        dihedral.write(buffer, idx=idx)
+        dihedral_rows.append(buffer.getvalue())
+        terms.add(5 if dihedral.values[-1] is not None else 4)
+    dihedral_style = {frozenset({4}): " # opls", frozenset({5}): " # multi/harmonic"}.get(frozenset(terms), "")
+    if len(terms) > 1:
+        logger.warning("Dihedral types mix four-term OPLS and five-term multi/harmonic coefficients; "
+                       "the Dihedral Coeffs section has no style comment and LAMMPS needs dihedral_style hybrid.")
+    _write_section(fout, "Dihedral Coeffs" + dihedral_style, dihedral_rows)
 
-    dihedral_remap = _renumber_bonded_types(system.dihedrals.types()) if len(system.dihedrals) else {}
-    written_dihedrals = set()
-    for dihedral in dihedral_types:
-        if int(dihedral.id) not in dihedral_remap or dihedral.id in written_dihedrals:
-            continue
-        written_dihedrals.add(dihedral.id)
-
-        dihedral.write(fout, idx=dihedral_remap[int(dihedral.id)])
-
-    # Write Improper Coefficients
-    improper_types = sorted_attributes.get("impropers", [])
-    if improper_types and system.impropers.types():
-        fout.write("\n")
-        fout.write("Improper Coeffs\n\n")
-
-    improper_remap = _renumber_bonded_types(system.impropers.types()) if len(system.impropers) else {}
-    written_impropers = set()
-    for improper in improper_types:
-        if int(improper.id) not in improper_remap or improper.id in written_impropers:
-            continue
-        written_impropers.add(improper.id)
-        idx = improper_remap[int(improper.id)]
-
+    improper_rows = []
+    for improper, idx in _present(sorted_attributes, "impropers", system):
         atype = "{}-{}-{}-{}".format(*improper.symbols)
         value = "{:>7.4f}    {:>2d}    {:>2d}".format(*improper.values)
-
-        fout.write("{:>5}    {}  #  {:<2} | {}\n".format(idx, value, atype, improper.resname))
-
-    fout.write("\n")
+        improper_rows.append("{:>5}    {}  #  {:<2} | {}\n".format(idx, value, atype, improper.resname))
+    _write_section(fout, "Improper Coeffs # cvff", improper_rows)
 
     if remember_to_close:
         fout.close()
+
+
+def _write_section(fout, header, rows):
+    if rows:
+        fout.write(f"{header}\n\n")
+        fout.writelines(rows)
+        fout.write("\n")
+
+
+def _present(sorted_attributes, name, system):
+    """Yield (parameter, LAMMPS type ID) for each parameter type present in *system*."""
+    try:
+        group = getattr(system, name)
+    except (AttributeError, NoDataError):
+        return
+    remap = _renumber_bonded_types(group.types()) if len(group) else {}
+    written = set()
+    for parameter in sorted_attributes.get(name, []):
+        if int(parameter.id) not in remap or parameter.id in written:
+            continue
+        written.add(parameter.id)
+        yield parameter, remap[int(parameter.id)]
