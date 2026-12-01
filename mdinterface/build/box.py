@@ -68,7 +68,8 @@ def _molecule_count(instruction):
 def populate_box(
     volume: List[float],
     instructions: List[Tuple[Any, Union[int, List[float]], str]],
-    tolerance: float = 2.0
+    tolerance: float = 2.0,
+    rng: Optional[np.random.Generator] = None,
 ) -> Optional[Atoms]:
     """
     Run PACKMOL to pack molecules into a box and return the result as an ASE Atoms object.
@@ -97,6 +98,9 @@ def populate_box(
         immediately without calling PACKMOL.
     tolerance : float, default 2.0
         Minimum intermolecular distance in Angstroms passed to PACKMOL.
+    rng : numpy.random.Generator, optional
+        Generator that draws the PACKMOL seed. A generator with a fixed seed
+        reproduces the packed coordinates; ``None`` uses fresh entropy.
 
     Returns
     -------
@@ -142,7 +146,9 @@ def populate_box(
 
     try:
         with open(input_file, "w") as fout:
-            fout.write(header.format(tolerance, output_file, np.random.randint(100000)))
+            if rng is None:
+                rng = np.random.default_rng()
+            fout.write(header.format(tolerance, output_file, rng.integers(100000)))
 
             for cc, instruction in enumerate(instructions):
 

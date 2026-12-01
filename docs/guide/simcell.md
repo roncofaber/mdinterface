@@ -156,7 +156,7 @@ simbox.add_solvent(
 
 Both bulk solvent and bulk solute stay outside the top-level regions. Density and concentration use the remaining bulk volume; nested fills likewise subtract their children's volumes. Explicit molecule counts are unchanged. Combining `regions` with `conmodel` or `solute_pos="center"` raises an error because these fixed placements cannot enforce pocket exclusions; use `Region.fill(solute=..., nsolute=...)` for confined solutes. Sibling regions should not intersect: overlapping bounding boxes produce a warning, and volume accounting assumes disjoint regions.
 
-Every nested region must fit inside its parent's actual shape, not just its bounding box. A region's `center` can be `"random"` to choose a placement inside its parent while avoiding sibling bounding boxes. Pass `seed` to `add_solvent` to reproduce the region placement; it does not seed PACKMOL's molecular coordinates:
+Every nested region must fit inside its parent's actual shape, not just its bounding box. A region's `center` can be `"random"` to choose a placement inside its parent while avoiding sibling bounding boxes. Pass `seed` to `add_solvent` to reproduce the layer: it drives the random region placement, `conmodel` positions and PACKMOL, so the same seed and inputs give identical coordinates. Two identical layers given the same seed are therefore exact copies:
 
 ```python
 simbox.add_solvent(
@@ -181,7 +181,7 @@ simbox.add_solvent(
 | `nsolute` | Molecule count per solute species |
 | `solute_pos` | Placement region: `None`, `"center"`, or a `Region` instance. `"left"`/`"right"` strings are deprecated - pass an equivalent `Box` instead (e.g. `Box.from_bounds(...)`) |
 | `regions` | List of `FilledRegion` (from `SomeRegion(...).fill(...)`) for spatially heterogeneous sub-regions within the layer |
-| `seed` | RNG seed for resolving `center="random"` regions, for reproducible placement |
+| `seed` | RNG seed for the whole layer (random regions, `conmodel` positions and PACKMOL), for reproducible coordinates |
 | `dilate` | Expand the PACKMOL box by this fraction to help convergence |
 | `packmol_tolerance` | PACKMOL distance tolerance in Angstroms (default 2.0) |
 

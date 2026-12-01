@@ -355,6 +355,19 @@ class TestResolveRandomRegions:
         assert _resolve_random_regions([], (0.0, 0.0, 0.0, 20.0, 20.0, 30.0), rng) == []
 
 
+@pytest.mark.integration
+def test_seed_reproduces_packed_coordinates(water, na):
+    from mdinterface.build.solvent import make_solvent_box
+
+    def pack():
+        return make_solvent_box(
+            solvent=water, solute=[na], nsolute=[3], volume=[20.0, 20.0, 20.0],
+            density=1.0, concentration=None, conmodel=None, solute_pos=None, seed=7,
+        ).atoms.positions
+
+    np.testing.assert_array_equal(pack(), pack())
+
+
 class TestMakeSolventBoxRandomRegion:
 
     @pytest.mark.integration

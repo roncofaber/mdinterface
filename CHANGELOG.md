@@ -31,6 +31,7 @@ All notable changes to mdinterface are documented here.
 - `populate_box()` rejects unknown instruction types before running PACKMOL and names the valid types.
 - Deprecated `solute_pos` values (`"box"`, `"left"`, `"right"`) warn at the `SimCell.add_solvent()` call instead of emitting a `DeprecationWarning` that Python hid from users.
 - Repeated `SimCell.build()` calls tile and size the cell from the requested `xysize` instead of the previous build's final, possibly axis-permuted, dimensions.
+- `SimCell.add_solvent(seed=...)` and `make_solvent_box(seed=...)` also seed PACKMOL and `conmodel` placement, so the same seed reproduces identical coordinates.
 
 ## [2.0.1] - 2026-09-28
 

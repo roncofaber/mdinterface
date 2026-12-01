@@ -102,11 +102,11 @@ def _warn_deprecated_solute_pos(solute_pos, stacklevel):
 # Solute placement — internal helpers
 # ---------------------------------------------------------------------------
 
-def _place_sp(sp, volume, coords, radii, zpos=None, max_attempts=100):
+def _place_sp(sp, volume, coords, radii, rng, zpos=None, max_attempts=100):
     """Try to find a non-overlapping random position for one molecule."""
     radius = sp.estimate_specie_radius()
     for _ in range(max_attempts):
-        new_coord = radius + 1 + np.random.rand(3) * (volume - 2 * (radius + 1))
+        new_coord = radius + 1 + rng.random(3) * (volume - 2 * (radius + 1))
         if zpos is not None:
             new_coord[2] = zpos
         if not coords or np.all(
@@ -118,7 +118,7 @@ def _place_sp(sp, volume, coords, radii, zpos=None, max_attempts=100):
     return None
 
 
-def _place_conmodel(solute, conmodel, volume):
+def _place_conmodel(solute, conmodel, volume, rng):
     """Fixed-coordinate placement from a spatial concentration profile."""
     coords = []
     radii = []
@@ -127,7 +127,7 @@ def _place_conmodel(solute, conmodel, volume):
         z_coords, conc_profile = conmodel[cc]
         z_positions = discretize_concentration(sp, conc_profile, z_coords, volume)
         for zpos in z_positions:
-            new_coord = _place_sp(sp, volume, coords, radii, zpos=zpos)
+            new_coord = _place_sp(sp, volume, coords, radii, rng, zpos=zpos)
             if new_coord is not None:
                 coords.append(new_coord)
                 radii.append(sp.estimate_specie_radius())
@@ -139,7 +139,7 @@ def _place_conmodel(solute, conmodel, volume):
 # Solute placement — public API
 # ---------------------------------------------------------------------------
 
-def populate_solutes(solute, nsolute, volume, solute_pos=None, conmodel=None):
+def populate_solutes(solute, nsolute, volume, solute_pos=None, conmodel=None, rng=None):
     """
     Build PACKMOL/fixed-coord placement instructions for solute molecules.
 
@@ -164,6 +164,9 @@ def populate_solutes(solute, nsolute, volume, solute_pos=None, conmodel=None):
     conmodel : dict or None
         Spatially varying concentration model; takes precedence over
         *solute_pos* when provided.
+    rng : numpy.random.Generator, optional
+        Generator for the random in-plane positions used with *conmodel*;
+        ``None`` uses fresh entropy.
     """
     volume = np.array(volume)
     # Padded PACKMOL bounding box [xmin, ymin, zmin, xmax, ymax, zmax]
@@ -172,7 +175,8 @@ def populate_solutes(solute, nsolute, volume, solute_pos=None, conmodel=None):
     # conmodel takes precedence — fixed z-coordinate per molecule
     if conmodel is not None:
         assert len(conmodel) == len(solute), "Need one profile per solute species"
-        return _place_conmodel(solute, conmodel, volume)
+        return _place_conmodel(solute, conmodel, volume,
+                               rng if rng is not None else np.random.default_rng())
 
     # center — fixed at box centre (one fixed instruction per molecule)
     if solute_pos == "center":
@@ -497,8 +501,9 @@ def make_solvent_box(
         use the remaining volume. Cannot be combined with ``conmodel`` or
         fixed-center solute placement.
     seed : int or None
-        Seed for the RNG used to resolve `center="random"` regions.
-        Pass the same seed to reproduce an identical placement.
+        Seed for every random choice in the box: `center="random"` regions,
+        `conmodel` positions and the PACKMOL seed. The same seed and inputs
+        reproduce identical coordinates; ``None`` gives a different box each call.
 
     Returns
     -------
@@ -533,7 +538,7 @@ def make_solvent_box(
         nsolute = _concentration_to_nsolute(concentration, np.prod(volume) - region_volume_A3)
     if (conmodel is not None) or (nsolute is not None and solute is not None):
         solute_instr = populate_solutes(solute, nsolute, volume, solute_pos=solute_pos,
-                                       conmodel=conmodel)
+                                       conmodel=conmodel, rng=rng)
         if outside_lines:
             solute_instr = [(*instruction, outside_lines) for instruction in solute_instr]
         instructions.extend(solute_instr)
@@ -551,7 +556,7 @@ def make_solvent_box(
     for fr in regions:
         instructions.extend(_region_instructions(fr, (0.0, 0.0, 0.0) + tuple(volume), rng))
 
-    packed = populate_box(volume, instructions, tolerance=tolerance)
+    packed = populate_box(volume, instructions, tolerance=tolerance, rng=rng)
 
     if packed is None:
         return None

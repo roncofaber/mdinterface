@@ -265,8 +265,10 @@ class SimCell:
             concentration use the remaining volume. Cannot be combined with
             ``conmodel`` or ``solute_pos="center"``.
         seed : int, optional
-            Seed for the RNG used to resolve ``center="random"`` regions.
-            Pass the same seed to reproduce an identical placement.
+            Seed for every random choice in this layer: ``center="random"``
+            regions, ``conmodel`` positions and the PACKMOL seed. The same seed
+            and inputs reproduce identical coordinates, so two identical layers
+            given the same seed are exact copies.
         """
         _warn_deprecated_solute_pos(solute_pos, stacklevel=2)
         if zdim is None:
