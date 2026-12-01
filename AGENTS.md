@@ -56,6 +56,7 @@ Verify a change with the relevant subset first, then run the complete checks whe
 ```bash
 pytest -q
 pytest -q -m integration
+ruff check
 mkdocs build --strict
 ```
 

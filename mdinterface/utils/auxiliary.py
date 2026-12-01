@@ -27,7 +27,6 @@ def mass2symbol(mass, possible_symbols, tolerance=0.1):
     Returns:
     str: The guessed atomic symbol, or None if no match is found within the tolerance.
     """
-    closest_mass = None
     closest_symbol = None
     min_diff = float('inf')
 
@@ -37,7 +36,6 @@ def mass2symbol(mass, possible_symbols, tolerance=0.1):
         diff = abs(mass - atomic_mass)
         if diff < min_diff:
             min_diff = diff
-            closest_mass = atomic_mass
             closest_symbol = symbol
 
     if min_diff <= tolerance:

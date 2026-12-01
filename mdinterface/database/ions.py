@@ -17,7 +17,7 @@ available for several common force fields:
 import numpy as np
 
 from mdinterface.core.specie import Specie
-from mdinterface.core.topology import Atom, Bond, Angle, Dihedral, Improper
+from mdinterface.core.topology import Bond, Angle
 
 import ase
 #%%

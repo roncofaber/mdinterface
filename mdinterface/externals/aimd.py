@@ -12,7 +12,6 @@ from ase import units
 from ase.io import Trajectory
 from ase.md import MDLogger
 from ase.md.langevin import Langevin
-from ase.md.bussi import Bussi
 from ase.md.velocitydistribution import MaxwellBoltzmannDistribution
 
 logger = logging.getLogger(__name__)

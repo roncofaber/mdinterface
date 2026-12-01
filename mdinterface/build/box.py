@@ -9,7 +9,7 @@ and layer stacking (``add_component``).  Solvent-specific logic lives in
 """
 
 from typing import List, Optional, Union, Tuple, Any
-from mdinterface.io.packmol import header, box_place, fix_place, structure_place
+from mdinterface.io.packmol import header, fix_place, structure_place
 
 import logging
 import numbers

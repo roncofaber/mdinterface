@@ -9,11 +9,10 @@ LJ parameters (epsilon=0.07 kcal/mol, sigma=3.55 Å) from
 Koenig et al., Adv. Mater. 2018.
 """
 
-import numpy as np
 
 # internal modules
 from mdinterface.core.specie import Specie
-from mdinterface.core.topology import Atom, Bond, Angle, Dihedral, Improper
+from mdinterface.core.topology import Bond, Angle, Dihedral, Improper
 
 import ase
 #%%

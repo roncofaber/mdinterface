@@ -38,12 +38,15 @@ BOSS is never included in the environment and must be obtained and configured se
 
 ## Tests
 
-Run the relevant test module while developing, then run the complete suite before submitting a change:
+Run the relevant test module while developing, then run the complete suite and the linter before submitting a change:
 
 ```bash
 pytest -q tests/test_builder.py
 pytest -q
+ruff check
 ```
+
+`ruff check` uses the bug-finding rules configured in `pyproject.toml`; CI pins the ruff version.
 
 Tests marked `integration` execute PACKMOL. Run only unit tests with `pytest -q -m "not integration"` or only integration tests with `pytest -q -m integration`. Changes to LAMMPS output should verify section structure and counts, and should load the generated data with LAMMPS when that executable is available.
 

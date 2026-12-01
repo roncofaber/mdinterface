@@ -11,7 +11,7 @@ import numpy as np
 import copy
 
 # repo
-from mdinterface.core.topology import Bond, Angle, Dihedral, Improper
+from mdinterface.core.topology import Bond, Angle, Dihedral
 from mdinterface.utils.graphs import find_unique_paths_of_length, find_improper_idxs
 #%%
 

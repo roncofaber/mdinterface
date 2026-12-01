@@ -9,10 +9,7 @@ Created on XXX
 """
 
 import logging
-import ase
-import numpy as np
 from ase.optimize import BFGS, LBFGS, FIRE
-import warnings
 
 logger = logging.getLogger(__name__)
 

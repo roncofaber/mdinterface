@@ -10,7 +10,7 @@ force-field coefficient block for direct use with LAMMPS ``include``.
 
 import io
 import logging
-from typing import Dict, List, Optional, Union, TextIO, Any
+from typing import Dict, List, Optional, TextIO, Any
 import numpy as np
 
 logger = logging.getLogger(__name__)
@@ -249,12 +249,7 @@ class DATAWriter(base.WriterBase):
         #               "integers")
         #     raise ValueError(errmsg) from None
 
-        try:
-            velocities = atoms.velocities
-        except (NoDataError, AttributeError):
-            has_velocities = False
-        else:
-            has_velocities = True
+        has_velocities = hasattr(atoms, "velocities")
 
         features = {}
         with util.openany(self.filename, 'wt') as self.f:

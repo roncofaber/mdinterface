@@ -2,7 +2,6 @@
 """Tests for mdinterface.database species (Water, ions, noble gases)."""
 
 import pytest
-import numpy as np
 
 from mdinterface.database.molecules import Water, Oxygen, Hydrogen
 from mdinterface.database.nobles import (

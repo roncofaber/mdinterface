@@ -9,7 +9,6 @@ Created on Tue Oct 21 11:23:00 2025
 import logging
 
 # ase stuff
-import ase
 
 logger = logging.getLogger(__name__)
 

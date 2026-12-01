@@ -8,7 +8,7 @@ import pytest
 import ase
 
 from mdinterface.core.specie import Specie
-from mdinterface.core.topology import Bond, Angle, Atom
+from mdinterface.core.topology import Bond, Angle
 
 
 @pytest.fixture

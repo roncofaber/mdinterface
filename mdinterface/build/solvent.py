@@ -19,7 +19,7 @@ from ase import units
 
 from mdinterface.build.box import populate_box, _molecule_count
 from mdinterface.build.continuum2sim import discretize_concentration
-from mdinterface.build.regions import Region, Box, _contains_region
+from mdinterface.build.regions import Region, Box, FilledRegion, _contains_region
 
 import logging
 

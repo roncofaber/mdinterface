@@ -12,7 +12,6 @@ from mdinterface.io.read import read_lammps_data_file
 # not repo
 import logging
 import math
-import copy
 from mdinterface.utils.auxiliary import _clean_charge
 
 import numpy as np
@@ -22,7 +21,6 @@ import ase.io
 import tempfile
 import shutil
 import subprocess
-from ase.data import atomic_numbers, covalent_radii
 
 logger = logging.getLogger(__name__)
 
