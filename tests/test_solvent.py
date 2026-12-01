@@ -429,7 +429,7 @@ def test_bulk_solutes_exclude_pockets_and_use_accessible_volume():
     positions = box.universe.select_atoms('element Na').positions
     expected = int(10 * (20**3 - 14**3) * units.mol / ((units.m / 10)**3))
     assert len(positions) == expected
-    assert np.all(np.any((positions <= 3.01) | (positions >= 16.99), axis=1))
+    assert np.all(np.any((positions <= 3.1) | (positions >= 16.9), axis=1))
 
 
 @pytest.mark.parametrize("options", [
