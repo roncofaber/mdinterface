@@ -49,7 +49,7 @@ git tag vX.Y.Z
 git push origin vX.Y.Z
 ```
 
-Pushing the tag runs `.github/workflows/release.yml`. The workflow validates the version and changelog, runs tests, builds the distributions, publishes them to PyPI, deploys the documentation built from the tag, and creates a draft GitHub release. Pushes to `main` do not deploy documentation, so the published site always matches the latest release.
+Pushing the tag runs `.github/workflows/release.yml`. The workflow validates the version and changelog, checks that the tagged commit is on `main` and that its CI run passed, builds the distributions, publishes them to PyPI, deploys the documentation built from the tag, and creates a draft GitHub release. Pushes to `main` do not deploy documentation, so the published site always matches the latest release.
 
 ## 5. Approve PyPI and publish the GitHub release
 
@@ -57,4 +57,4 @@ The PyPI job runs in the `pypi` environment, which waits for a maintainer to app
 
 ## Re-running a failed release
 
-Run the Release workflow manually and provide the existing `vX.Y.Z` tag. The workflow checks out that tag before validation, testing, and building. Re-run publishing only when the previous attempt did not successfully upload that version to PyPI, because PyPI does not allow replacing an existing release file. To redeploy only the documentation, run the Deploy docs workflow manually with the release tag.
+Run the Release workflow manually and provide the existing `vX.Y.Z` tag. The workflow checks out that tag before validation and building; if CI failed on that commit, re-run the failed CI jobs first. Re-run publishing only when the previous attempt did not successfully upload that version to PyPI, because PyPI does not allow replacing an existing release file. To redeploy only the documentation, run the Deploy docs workflow manually with the release tag.
