@@ -1237,56 +1237,78 @@ class Specie(object):
 
     def relax_structure(self, optimizer='FIRE', fmax=0.05,
                        steps=200, update_positions=True, trajectory=None,
-                       logfile=None, charge=None, spin=0, **kwargs):
+                       logfile=None, charge=None, spin=None, calc=None, **kwargs):
         """
-        Relax the Specie structure using ASE or UMA optimization.
+        Relax the Specie geometry with an ASE optimizer and any ASE calculator.
+
+        The relaxation runs on a copy of the atoms, so the Specie changes only
+        when *update_positions* is true.
 
         Parameters
         ----------
         optimizer : str, default 'FIRE'
-            Optimizer for ASE method ('BFGS', 'LBFGS', 'FIRE')
+            ASE optimizer: 'BFGS', 'LBFGS' or 'FIRE'.
         fmax : float, default 0.05
-            Maximum force threshold for convergence (eV/Å)
+            Force convergence threshold in eV/Å.
         steps : int, default 200
-            Maximum number of optimization steps
+            Maximum number of optimization steps.
         update_positions : bool, default True
-            Whether to update the Specie's atomic positions after relaxation
+            Copy the relaxed positions and cell back to the Specie.
         trajectory : str, optional
-            Path to save optimization trajectory
+            Path to save the optimization trajectory.
         logfile : str, optional
-            Path to save optimization log
-        charge : int or None, default None
-            Total charge of the system. Defaults to the stored tot_charge.
-        spin : int, default 0
-            Total spin multiplicity (2S). Use >0 for open-shell systems.
+            Path to save the optimization log.
+        charge : int, optional
+            Total charge written to ``atoms.info["charge"]`` for calculators
+            that read it, such as FAIRChem UMA. Defaults to the stored total
+            charge; a conflicting value raises ``ValueError``.
+        spin : int, optional
+            Spin multiplicity (2S+1) written to ``atoms.info["spin"]`` for
+            calculators that read it, such as FAIRChem UMA. Not set by default.
+        calc : ase.calculators.calculator.Calculator, optional
+            Calculator for the energies and forces. Defaults to the calculator
+            attached to the Specie.
         **kwargs
-            Additional arguments passed to the relaxation function
+            Additional arguments passed to the ASE optimizer.
 
         Returns
         -------
-        relaxed_atoms : ase.Atoms
-            The relaxed atomic structure
-        converged : bool
-            Whether the optimization converged
+        ase.Atoms
+            The relaxed structure, with the calculator attached.
+
+        Raises
+        ------
+        ValueError
+            If no calculator is given or attached, or *charge* conflicts with
+            the stored total charge.
+
+        Warns
+        -----
+        UserWarning
+            If the optimizer does not reach *fmax* within *steps*.
         """
+        calc = calc if calc is not None else self.atoms.calc
+        if calc is None:
+            raise ValueError(
+                "relax_structure needs an ASE calculator: pass calc=..., or attach one "
+                "with Specie(calc=...) or assign_calculator()."
+            )
 
-        if charge is None:
-            charge = self._tot_charge
+        atoms = self.atoms.copy()
+        atoms.calc = calc
+        atoms.info["charge"] = self._resolve_charge(charge)
+        if spin is not None:
+            atoms.info["spin"] = spin
 
-        atoms_to_relax = self.atoms
-        atoms_to_relax.info["charge"] = charge
-        atoms_to_relax.info["spin"]   = spin
-        
         relaxed_atoms = relax_structure(
-            atoms_to_relax, optimizer=optimizer, fmax=fmax, steps=steps,
+            atoms, optimizer=optimizer, fmax=fmax, steps=steps,
             trajectory=trajectory, logfile=logfile, **kwargs)
 
-        # Update positions if requested
         if update_positions:
             self.update_positions(atoms=relaxed_atoms, prune_z=False)
 
-        return
-    
+        return relaxed_atoms
+
     def run_aimd(self, timestep=0.5, temperature_K=300, friction=0.001,
               steps=1000, update_positions=True, trajectory=None,
               logfile=None, **kwargs):

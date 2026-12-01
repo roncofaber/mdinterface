@@ -19,8 +19,13 @@ All notable changes to mdinterface are documented here.
 - `make_solvent_box()` no longer accepts `species` and takes keyword arguments only.
 - `SimCell.write_lammps()` labels data-file sections with style comments such as `Atoms # full`, `Bond Coeffs # harmonic` and `Dihedral Coeffs # opls`, so files identify their parameter format.
 - `read_lammps_data_file()` loads files without coefficient sections, such as `write_data ... nocoeff` output, with those parameters unset and a logged warning.
+- `Specie.relax_structure()` works with any ASE calculator, passed as `calc` or attached to the Specie, and raises `ValueError` when there is none.
+- `Specie.relax_structure(charge=...)` raises `ValueError` when the charge conflicts with the stored total charge, as the charge-estimation methods do.
 
 ### Fixed
+- `Specie.relax_structure()` relaxes a copy and returns the relaxed `ase.Atoms`, so `update_positions=False` leaves the Specie unchanged.
+- `Specie.relax_structure()` no longer writes spin multiplicity 0 to `atoms.info["spin"]` by default, which FAIRChem UMA accepted as an unphysical input.
+- `relax_structure()` warns when the optimizer does not converge instead of only logging it.
 - `SimCell.build()` assigns packed molecules to species by packing order, so molecules no longer receive another species' topology when names coincide.
 - `SimCell.build()` raises an error when PACKMOL output does not match the packing instructions instead of silently dropping molecules.
 - `SimCell` layer methods raise `ValueError` when a different species reuses a name already in the cell.

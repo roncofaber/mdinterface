@@ -62,17 +62,3 @@ def make_ase_calc_pyscf(specie, **pyscfargs):
     
     # return ASE version
     return PySCF(method=mf)
-
-def make_ase_calc_uma(specie, task_name="omol", model_name="uma-s-1p1"):
-
-    logger.info("UMA calculator: model=%s,  task=%s", model_name, task_name)
-    try:
-        from fairchem.core import pretrained_mlip, FAIRChemCalculator
-
-        predictor = pretrained_mlip.get_predict_unit(model_name=model_name, device="cuda")
-        calc = FAIRChemCalculator(predictor, task_name="omol")
-        logger.debug("  >> UMA calculator ready")
-    except Exception:
-        raise ValueError("No UMA and OMol stuff")
-
-    return calc

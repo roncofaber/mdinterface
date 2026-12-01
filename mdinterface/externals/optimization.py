@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Structure relaxation functions using ASE and UMA
+Structure relaxation with ASE optimizers and any ASE calculator
 
 Created on XXX
 
@@ -9,6 +9,8 @@ Created on XXX
 """
 
 import logging
+import warnings
+
 from ase.optimize import BFGS, LBFGS, FIRE
 
 logger = logging.getLogger(__name__)
@@ -18,13 +20,13 @@ logger = logging.getLogger(__name__)
 def relax_structure(atoms, optimizer='FIRE', fmax=0.05, steps=200,
                        trajectory=None, logfile=None, **kwargs):
     """
-    Perform structure relaxation using ASE optimizers.
+    Relax *atoms* in place with an ASE optimizer and its attached calculator.
 
     Parameters
     ----------
     atoms : ase.Atoms
-        The atomic structure to relax
-    optimizer : str, default 'BFGS'
+        The structure to relax, with an ASE calculator attached.
+    optimizer : str, default 'FIRE'
         Optimizer to use ('BFGS', 'LBFGS', 'FIRE')
     fmax : float, default 0.05
         Maximum force threshold for convergence (eV/Å)
@@ -39,10 +41,13 @@ def relax_structure(atoms, optimizer='FIRE', fmax=0.05, steps=200,
 
     Returns
     -------
-    relaxed_atoms : ase.Atoms
-        The relaxed atomic structure
-    converged : bool
-        Whether the optimization converged
+    ase.Atoms
+        The same *atoms* object, relaxed.
+
+    Warns
+    -----
+    UserWarning
+        If the optimizer does not reach *fmax* within *steps*.
     """
 
     # Select optimizer
@@ -67,7 +72,8 @@ def relax_structure(atoms, optimizer='FIRE', fmax=0.05, steps=200,
     if converged:
         logger.info("  >> converged in %d steps", dyn.get_number_of_steps())
     else:
-        logger.warning("  >> NOT converged after %d steps", steps)
+        warnings.warn(f"Relaxation did not converge to fmax={fmax} eV/Å in {steps} steps.",
+                      UserWarning, stacklevel=2)
 
     return atoms
 

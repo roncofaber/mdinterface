@@ -288,3 +288,23 @@ def test_lammps_write_data_round_trip(tmp_path):
     expected = Specie(lammps_data=tmp_path / "system.data")._definition_key()
     for name in ("written.data", "labels.data", "pairij.data"):
         assert Specie(lammps_data=tmp_path / name)._definition_key() == expected
+
+
+def test_relax_structure_uses_a_copy_and_any_ase_calculator():
+    from ase.calculators.emt import EMT
+
+    specie = Specie(ase.Atoms("Cu3", positions=[[0, 0, 0], [2.0, 0, 0], [0, 2.0, 0]]))
+    with pytest.raises(ValueError, match="needs an ASE calculator"):
+        specie.relax_structure()
+
+    start = specie.atoms.positions.copy()
+    relaxed = specie.relax_structure(calc=EMT(), update_positions=False, spin=1)
+
+    np.testing.assert_array_equal(specie.atoms.positions, start)
+    assert not np.allclose(relaxed.positions, start)
+    assert relaxed.info["charge"] == 0 and relaxed.info["spin"] == 1
+    assert "spin" not in specie.atoms.info
+
+    with pytest.warns(UserWarning, match="did not converge"):
+        specie.relax_structure(calc=EMT(), steps=1)
+    assert not np.allclose(specie.atoms.positions, start)
