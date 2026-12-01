@@ -19,6 +19,7 @@ from mdinterface.io.lammpswriter import DATAWriter, write_lammps_coefficients
 from mdinterface.io.gromacswriter import write_gromacs_itp, write_gromacs_top, _prepare_species
 from mdinterface.build.box import make_interface_slab, add_component
 from mdinterface.build.regions import FilledRegion
+from mdinterface.build.solvent import _warn_deprecated_solute_pos
 from mdinterface.build.compartment import (
     Compartment, SlabCompartment, SolventCompartment, VacuumCompartment,
 )
@@ -267,6 +268,7 @@ class SimCell:
             Seed for the RNG used to resolve ``center="random"`` regions.
             Pass the same seed to reproduce an identical placement.
         """
+        _warn_deprecated_solute_pos(solute_pos, stacklevel=2)
         if zdim is None:
             raise ValueError("'zdim' is required for add_solvent()")
         if dilate <= 0:

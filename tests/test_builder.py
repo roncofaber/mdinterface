@@ -351,6 +351,16 @@ class TestSlabSuffixes:
 # Logging
 # ---------------------------------------------------------------------------
 
+class TestDeprecatedSolutePosition:
+
+    def test_add_solvent_warns_at_call_site(self, builder, water, na):
+        from mdinterface import MDInterfaceDeprecationWarning
+
+        with pytest.warns(MDInterfaceDeprecationWarning, match="solute_pos='left'") as record:
+            builder.add_solvent(water, zdim=20, nsolvent=5, solute=[na], nsolute=1, solute_pos="left")
+        assert record[0].filename == __file__
+
+
 class TestSpeciesNames:
 
     def test_different_species_with_same_name_rejected(self, builder):

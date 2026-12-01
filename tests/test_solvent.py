@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Unit tests for mdinterface.build.solvent.populate_solutes."""
 
-import warnings
 import pytest
 import numpy as np
 
+from mdinterface import MDInterfaceDeprecationWarning
 from mdinterface.build.solvent import populate_solutes
 from mdinterface.database import Ion, Water
 
@@ -56,8 +56,7 @@ class TestPopulateSolutesPackmol:
         assert bounds[2] == pytest.approx(1.0)  # zmin
 
     def test_left_bounds_half_z(self, na, vol):
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
+        with pytest.warns(MDInterfaceDeprecationWarning):
             instr = populate_solutes([na], 1, vol, solute_pos="left")
         _, _, mode, region = instr[0]
         assert mode == "region"
@@ -66,8 +65,7 @@ class TestPopulateSolutesPackmol:
         assert zmin == pytest.approx(1.0)
 
     def test_right_bounds_half_z(self, na, vol):
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
+        with pytest.warns(MDInterfaceDeprecationWarning):
             instr = populate_solutes([na], 1, vol, solute_pos="right")
         _, _, mode, region = instr[0]
         assert mode == "region"
@@ -75,17 +73,11 @@ class TestPopulateSolutesPackmol:
         assert zmin == pytest.approx(vol[2] / 2)
         assert zmax == pytest.approx(vol[2] - 1.0)
 
-    def test_left_warns_deprecated(self, na, vol):
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
-            populate_solutes([na], 1, vol, solute_pos="left")
-        assert any(issubclass(x.category, DeprecationWarning) for x in w)
-
-    def test_right_warns_deprecated(self, na, vol):
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
-            populate_solutes([na], 1, vol, solute_pos="right")
-        assert any(issubclass(x.category, DeprecationWarning) for x in w)
+    @pytest.mark.parametrize("solute_pos", ["box", "left", "right"])
+    def test_deprecated_positions_warn_at_caller(self, na, vol, solute_pos):
+        with pytest.warns(MDInterfaceDeprecationWarning, match=f"solute_pos='{solute_pos}'") as record:
+            populate_solutes([na], 1, vol, solute_pos=solute_pos)
+        assert record[0].filename == __file__
 
     def test_multi_species_list_nsolute(self, na, cl, vol):
         instr = populate_solutes([na, cl], [3, 5], vol)
@@ -100,7 +92,8 @@ class TestPopulateSolutesPackmol:
 
     def test_volume_not_mutated(self, na, vol):
         original = list(vol)
-        populate_solutes([na], 2, vol, solute_pos="left")
+        with pytest.warns(MDInterfaceDeprecationWarning):
+            populate_solutes([na], 2, vol, solute_pos="left")
         assert vol == original
 
 
@@ -128,15 +121,8 @@ class TestPopulateSolutesCenter:
 
 class TestPopulateSolutesDeprecation:
 
-    def test_box_alias_warns(self, na, vol):
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
-            populate_solutes([na], 1, vol, solute_pos="box")
-        assert any(issubclass(x.category, DeprecationWarning) for x in w)
-
     def test_box_alias_still_works(self, na, vol):
-        with warnings.catch_warnings(record=True):
-            warnings.simplefilter("always")
+        with pytest.warns(MDInterfaceDeprecationWarning):
             instr = populate_solutes([na], 2, vol, solute_pos="box")
         _, count, mode, _ = instr[0]
         assert mode == "box"

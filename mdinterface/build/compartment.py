@@ -10,6 +10,7 @@ dispatches on the concrete subclass instead of a `layer["type"]` string.
 """
 
 import logging
+import warnings
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, List, Optional
@@ -18,6 +19,7 @@ import MDAnalysis as mda
 
 from mdinterface.build.regions import FilledRegion
 from mdinterface.build.solvent import make_solvent_box
+from mdinterface.deprecation import MDInterfaceDeprecationWarning
 
 logger = logging.getLogger(__name__)
 
@@ -88,18 +90,21 @@ class SolventCompartment(Compartment):
                 self.zdim,
             )
 
-        return make_solvent_box(
-            solvent=self.solvent or None,
-            solute=self.solute or None,
-            volume=[xsize, ysize, eff_zdim],
-            density=eff_rho,
-            nsolute=self.nsolute,
-            concentration=self.concentration,
-            conmodel=self.conmodel,
-            solute_pos=self.solute_pos,
-            nsolvent=self.nsolvent,
-            tolerance=self.packmol_tolerance,
-            ratio=self.ratio,
-            regions=self.regions,
-            seed=self.seed,
-        )
+        with warnings.catch_warnings():
+            # SimCell.add_solvent() already warned about deprecated options at the user's call site.
+            warnings.simplefilter("ignore", MDInterfaceDeprecationWarning)
+            return make_solvent_box(
+                solvent=self.solvent or None,
+                solute=self.solute or None,
+                volume=[xsize, ysize, eff_zdim],
+                density=eff_rho,
+                nsolute=self.nsolute,
+                concentration=self.concentration,
+                conmodel=self.conmodel,
+                solute_pos=self.solute_pos,
+                nsolvent=self.nsolvent,
+                tolerance=self.packmol_tolerance,
+                ratio=self.ratio,
+                regions=self.regions,
+                seed=self.seed,
+            )

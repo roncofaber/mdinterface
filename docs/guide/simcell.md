@@ -60,7 +60,7 @@ simbox.add_solvent(
     density=1.0,
     solute=[na],
     nsolute=5,
-    solute_pos="right",   # "left", "right", "center", or None (full box)
+    solute_pos=None,      # None (full box), "center", or a Region instance
 )
 ```
 

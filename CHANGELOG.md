@@ -5,6 +5,7 @@ All notable changes to mdinterface are documented here.
 ## [Unreleased]
 
 ### Added
+- `mdinterface.MDInterfaceDeprecationWarning` marks deprecated options and subclasses `FutureWarning` so the warnings are visible by default.
 - `read_lammps_data_file()` reads atomic-style files and five-term `multi/harmonic` dihedrals, so mdinterface exports, including the `Graphene` database entry, can be read back.
 
 ### Changed
@@ -28,6 +29,7 @@ All notable changes to mdinterface are documented here.
 - `SimCell.write_lammps(atom_style="atomic")` omits bonded topology and bonded coefficients, which LAMMPS rejects for the atomic style.
 - `SimCell.write_lammps()` raises `ValueError` for atom styles other than `full` or `atomic` instead of writing an empty Atoms section.
 - `populate_box()` rejects unknown instruction types before running PACKMOL and names the valid types.
+- Deprecated `solute_pos` values (`"box"`, `"left"`, `"right"`) warn at the `SimCell.add_solvent()` call instead of emitting a `DeprecationWarning` that Python hid from users.
 - Repeated `SimCell.build()` calls tile and size the cell from the requested `xysize` instead of the previous build's final, possibly axis-permuted, dimensions.
 
 ## [2.0.1] - 2026-09-28

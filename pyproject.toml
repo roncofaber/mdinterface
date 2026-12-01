@@ -86,3 +86,6 @@ python_functions = ["test_*"]
 markers = [
     "integration: tests that execute external tools such as PACKMOL",
 ]
+filterwarnings = [
+    "error::mdinterface.MDInterfaceDeprecationWarning",
+]

@@ -20,6 +20,7 @@ from ase import units
 from mdinterface.build.box import populate_box, _molecule_count
 from mdinterface.build.continuum2sim import discretize_concentration
 from mdinterface.build.regions import Region, Box, FilledRegion, _contains_region
+from mdinterface.deprecation import MDInterfaceDeprecationWarning
 
 import logging
 
@@ -79,6 +80,22 @@ def _validate_solvent_box_parameters(
     if not solvents and (solute is None or len(solute) == 0):
         warnings.warn("No solvent or solute specified. Empty box will be created.",
                       UserWarning, stacklevel=3)
+
+
+_DEPRECATED_SOLUTE_POS = {
+    "box": "solute_pos='box' is deprecated; use solute_pos='packmol'.",
+    "left": ("solute_pos='left' is deprecated; pass an equivalent Region instead, "
+             "e.g. Box.from_bounds(xmin, ymin, zmin, xmax, ymax, zdim / 2)."),
+    "right": ("solute_pos='right' is deprecated; pass an equivalent Region instead, "
+              "e.g. Box.from_bounds(xmin, ymin, zdim / 2, xmax, ymax, zmax)."),
+}
+
+
+def _warn_deprecated_solute_pos(solute_pos, stacklevel):
+    """Warn about a deprecated solute_pos string, attributed *stacklevel* frames above the caller."""
+    if isinstance(solute_pos, str) and solute_pos in _DEPRECATED_SOLUTE_POS:
+        warnings.warn(_DEPRECATED_SOLUTE_POS[solute_pos], MDInterfaceDeprecationWarning,
+                      stacklevel=stacklevel + 1)
 
 
 # ---------------------------------------------------------------------------
@@ -148,8 +165,6 @@ def populate_solutes(solute, nsolute, volume, solute_pos=None, conmodel=None):
         Spatially varying concentration model; takes precedence over
         *solute_pos* when provided.
     """
-    import warnings
-
     volume = np.array(volume)
     # Padded PACKMOL bounding box [xmin, ymin, zmin, xmax, ymax, zmax]
     box = [1.0, 1.0, 1.0, volume[0] - 1.0, volume[1] - 1.0, volume[2] - 1.0]
@@ -168,33 +183,16 @@ def populate_solutes(solute, nsolute, volume, solute_pos=None, conmodel=None):
             for _ in range(nsolute if isinstance(nsolute, int) else nsolute[cc])
         ]
 
-    # deprecated alias
+    _warn_deprecated_solute_pos(solute_pos, stacklevel=2)
     if solute_pos == "box":
-        warnings.warn(
-            "solute_pos='box' is deprecated; use solute_pos='packmol'.",
-            DeprecationWarning,
-            stacklevel=3,
-        )
         solute_pos = "packmol"
 
     region = None
     if isinstance(solute_pos, Region):
         region = solute_pos
     elif solute_pos == "left":
-        warnings.warn(
-            "solute_pos='left' is deprecated; pass an equivalent Region instead, "
-            "e.g. Box.from_bounds(xmin, ymin, zmin, xmax, ymax, zdim / 2).",
-            DeprecationWarning,
-            stacklevel=3,
-        )
         region = Box.from_bounds(box[0], box[1], box[2], box[3], box[4], volume[2] / 2)
     elif solute_pos == "right":
-        warnings.warn(
-            "solute_pos='right' is deprecated; pass an equivalent Region instead, "
-            "e.g. Box.from_bounds(xmin, ymin, zdim / 2, xmax, ymax, zmax).",
-            DeprecationWarning,
-            stacklevel=3,
-        )
         region = Box.from_bounds(box[0], box[1], volume[2] / 2, box[3], box[4], box[5])
     elif solute_pos not in (None, "packmol"):
         raise ValueError(
