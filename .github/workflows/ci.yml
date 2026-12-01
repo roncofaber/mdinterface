@@ -25,14 +25,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v10
 
       - name: Run ruff
-        run: |
-          python -m pip install "ruff==0.17.6"
-          ruff check
+        run: uvx ruff@0.17.6 check
 
   docs:
     runs-on: ubuntu-24.04
@@ -40,19 +36,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v7
+      - uses: astral-sh/setup-uv@v10
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: |
+          activate-environment: true
+          enable-cache: true
+          cache-dependency-glob: |
             pyproject.toml
             docs/requirements.txt
 
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r docs/requirements.txt
-          python -m pip install -e .
+        run: uv pip install -r docs/requirements.txt -e .
 
       - name: Build documentation
         run: mkdocs build --strict
@@ -63,17 +57,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v7
+      - uses: astral-sh/setup-uv@v10
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: pyproject.toml
+          activate-environment: true
 
       - name: Build distributions
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install build
-          python -m build
+        run: uv build
 
       - name: Verify distribution contents
         run: python scripts/verify_distribution_contents.py dist

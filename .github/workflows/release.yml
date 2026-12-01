@@ -89,14 +89,13 @@ jobs:
         with:
           ref: ${{ needs.preflight.outputs.tag }}
 
-      - uses: actions/setup-python@v7
+      - uses: astral-sh/setup-uv@v10
         with:
           python-version: "3.11"
+          activate-environment: true
 
       - name: Build sdist and wheel
-        run: |
-          pip install build
-          python -m build
+        run: uv build
 
       - name: Verify distribution contents
         run: python scripts/verify_distribution_contents.py dist
