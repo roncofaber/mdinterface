@@ -54,10 +54,19 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[test]"
 
+      - uses: actions/cache@v6
+        with:
+          path: ~/apt-archives
+          key: md-engines-ubuntu-24.04-v1
+
       - name: Install molecular dynamics engines
+        timeout-minutes: 8
         run: |
-          sudo apt-get update
-          sudo apt-get install -y gromacs lammps
+          mkdir -p ~/apt-archives/partial
+          APT=(-o Acquire::Retries=3 -o Dir::Cache::Archives="$HOME/apt-archives")
+          sudo apt-get "${APT[@]}" update
+          sudo apt-get "${APT[@]}" install -y --no-install-recommends gromacs lammps
+          sudo chown -R "$USER" ~/apt-archives
 
       - name: Run complete suite with coverage
         run: pytest -q --cov=mdinterface --cov-report=term-missing --cov-report=xml
