@@ -37,6 +37,8 @@ All notable changes to mdinterface are documented here.
 - `SimCell` layer methods raise `ValueError` when a different species reuses a name already in the cell.
 - `Specie(lammps_data=...)` and `read_lammps_data_file()` read LAMMPS `write_data` files, including section style comments, velocities, type labels, `PairIJ Coeffs` and atoms not sorted by ID.
 - `read_lammps_data_file()` raises `ValueError` for unsupported sections, styles or coefficient layouts, including OpenFF Fourier torsions, instead of misreading them.
+- `SimCell.build(hijack=...)` raises `ValueError` when the atom count differs from the built system instead of failing with a NumPy shape error.
+- `SimCell.build(hijack=...)` warns when element symbols differ from the built system, which previously mapped the topology onto the wrong atoms silently.
 - `SimCell.write_lammps(atom_style="atomic")` omits bonded topology and bonded coefficients, which LAMMPS rejects for the atomic style.
 - `SimCell.write_lammps()` raises `ValueError` for atom styles other than `full` or `atomic` instead of writing an empty Atoms section.
 - `populate_box()` rejects unknown instruction types before running PACKMOL and names the valid types.

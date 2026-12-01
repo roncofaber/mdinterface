@@ -9,6 +9,7 @@ Add slabs, solvent regions, and vacuum gaps one step at a time, then call
 
 import logging
 import json
+import warnings
 from pathlib import Path
 import tempfile
 from collections import Counter
@@ -379,7 +380,10 @@ class SimCell:
         hijack : ase.Atoms, optional
             After assembly, override both positions and cell dimensions with
             this external ``ase.Atoms`` object. Useful when you have a
-            pre-relaxed structure you want to map the topology onto.
+            pre-relaxed structure you want to map the topology onto. It must
+            hold the same atoms in the same order as the built system: a
+            different atom count raises ``ValueError``, and differing element
+            symbols emit a ``UserWarning``.
         stack_axis : str, optional
             Axis along which layers are stacked in the output file.
             Assembly always happens along Z; a final coordinate permutation
@@ -425,7 +429,18 @@ class SimCell:
             logger.info("  >> system centered on first layer (shift %.2f Å)", shift)
 
         if hijack is not None:
-            system.dimensions = hijack.get_cell_lengths_and_angles()
+            if len(hijack) != len(system.atoms):
+                raise ValueError(f"hijack has {len(hijack)} atoms but the built system has {len(system.atoms)}; "
+                                 "it must contain the same atoms in the same order.")
+            built, given = list(system.atoms.elements), hijack.get_chemical_symbols()
+            differ = [i for i, (a, b) in enumerate(zip(built, given)) if a != b]
+            if differ:
+                i = differ[0]
+                warnings.warn(f"hijack elements differ from the built system at {len(differ)} of {len(built)} atoms "
+                              f"(first: atom {i} is {given[i]} in hijack, {built[i]} in the system); check the atom order, "
+                              "or the element symbols if hijack comes from a LAMMPS dump without an element column.",
+                              UserWarning, stacklevel=2)
+            system.dimensions = hijack.cell.cellpar()
             system.atoms.positions = hijack.get_positions()
             logger.info("  >> positions and cell overridden by hijack ase.Atoms")
 

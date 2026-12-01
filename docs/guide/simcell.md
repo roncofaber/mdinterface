@@ -205,7 +205,7 @@ simbox.build(padding=0.5, center=False, stack_axis="z")
 | `center` | Default `False`. If `True`, translate the first layer to the box midpoint using its allocated thickness, then wrap individual atoms into the box. |
 | `layered` | Keep per-layer residue numbering instead of merging |
 | `match_cell` | `True` (default): stretch all slabs to the largest XY cell, ensuring a consistent solid/liquid interface. `False`: each slab keeps its natural tiled XY. A `Specie`: lock XY to that species' cell and stretch everything else to match — useful when a pre-relaxed slab or polymer defines the cell. |
-| `hijack` | Replace positions and cell with a prebuilt `ase.Atoms` object |
+| `hijack` | Replace positions and cell with a prebuilt `ase.Atoms` object holding the same atoms in the same order; a different atom count raises `ValueError` and differing elements warn |
 | `stack_axis` | Stacking direction: `"z"` (default), `"x"`, or `"y"` |
 
 Starting in 2.0.0, `center=True` places the first layer at the box midpoint. In 1.5.4 it placed that layer across the periodic boundary. For a 100 Å box whose first layer is 20 Å thick, the layer now occupies 40-60 Å instead of 90-100 Å and 0-10 Å. Update coordinate-based selections, restraints, and analysis bins accordingly. `center=False` is unchanged. Centering does not guarantee that the periodic seam falls in vacuum, and atom-wise wrapping can split other molecules across the boundary. `stack_axis` moves the centering behavior to the selected axis; `hijack` overrides the centered coordinates.

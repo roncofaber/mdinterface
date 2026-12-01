@@ -483,6 +483,23 @@ def test_center_places_first_slab_at_box_midpoint(axis, index, center):
     assert (positions.min() + positions.max()) / 2 == pytest.approx(expected)
 
 
+def test_hijack_checks_atom_count_and_elements():
+    import ase
+    from mdinterface.database import Graphene
+
+    box = SimCell(xysize=[10, 10], verbose=False)
+    box.add_slab(Graphene())
+    box.build()
+    u = box.universe
+    hijack = ase.Atoms(u.atoms.elements, positions=u.atoms.positions + 0.1, cell=u.dimensions, pbc=True)
+    with pytest.raises(ValueError, match="hijack has 49 atoms but the built system has 50"):
+        box.build(hijack=hijack[:-1])
+    hijack[3].symbol = "O"
+    with pytest.warns(UserWarning, match="differ from the built system at 1 of 50 atoms .first: atom 3 is O"):
+        box.build(hijack=hijack)
+    np.testing.assert_allclose(box.universe.atoms.positions, hijack.positions, atol=1e-5)
+
+
 @pytest.mark.integration
 def test_rebuild_uses_requested_xysize():
     from mdinterface.database import Metal111
