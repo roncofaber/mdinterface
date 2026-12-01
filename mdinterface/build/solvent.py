@@ -114,8 +114,10 @@ def _place_sp(sp, volume, coords, radii, rng, zpos=None, max_attempts=100):
             >= np.array(radii) + radius + 1
         ):
             return new_coord
-    logger.warning("Failed to place %s after %d attempts", sp, max_attempts)
-    return None
+    raise ValueError(
+        f"Could not place {sp} without overlap after {max_attempts} attempts; "
+        "lower the conmodel concentration or enlarge the box."
+    )
 
 
 def _place_conmodel(solute, conmodel, volume, rng):
@@ -128,10 +130,9 @@ def _place_conmodel(solute, conmodel, volume, rng):
         z_positions = discretize_concentration(sp, conc_profile, z_coords, volume)
         for zpos in z_positions:
             new_coord = _place_sp(sp, volume, coords, radii, rng, zpos=zpos)
-            if new_coord is not None:
-                coords.append(new_coord)
-                radii.append(sp.estimate_specie_radius())
-                instructions.append((sp, new_coord, "fixed"))
+            coords.append(new_coord)
+            radii.append(sp.estimate_specie_radius())
+            instructions.append((sp, new_coord, "fixed"))
     return instructions
 
 
@@ -232,30 +233,89 @@ def populate_solutes(solute, nsolute, volume, solute_pos=None, conmodel=None, rn
 # Solvent-count helpers
 # ---------------------------------------------------------------------------
 
+_MAX_COUNT_DEVIATION = 0.1
+
+
+def _warn_if_far(requested, achieved, message):
+    """Warn when rounding to whole molecules moves *achieved* more than 10% from *requested*."""
+    if requested > 0 and abs(achieved / requested - 1) > _MAX_COUNT_DEVIATION:
+        warnings.warn(f"{message} ({achieved / requested - 1:+.0%} from the request); "
+                      "increase the volume or molecule count, or pass explicit counts.",
+                      UserWarning, stacklevel=3)
+
+
+def _report_density(solvents, counts, density, volume_cm3):
+    masses = [sp.atoms.get_masses().sum() for sp in solvents]
+    achieved = float(np.dot(counts, masses)) / units.mol / volume_cm3
+    names = ", ".join(f"{n} {sp.resname}" for sp, n in zip(solvents, counts))
+    logger.info("  >> density %g g/cm³ -> %s (%.3g g/cm³)", density, names, achieved)
+    _warn_if_far(density, achieved, f"density={density} g/cm³ gives {names}, {achieved:.3g} g/cm³")
+
+
+def _report_ratio(solvents, counts, ratio_arr):
+    wanted = ratio_arr / ratio_arr.sum()
+    got = np.asarray(counts, dtype=float) / sum(counts)
+    logger.info("  >> ratio %s -> %s (fractions %s)", ratio_arr.tolist(), list(counts),
+                " : ".join(f"{f:.3g}" for f in got))
+    for sp, w, g in zip(solvents, wanted, got):
+        _warn_if_far(w, g, f"ratio={ratio_arr.tolist()} gives counts {list(counts)}, "
+                           f"{sp.resname} fraction {g:.3g} instead of {w:.3g}")
+
+
 def _compute_solvent_counts(solvents, density, nsolvent, ratio, volume_cm3):
     """Per-species molecule counts for a solvent mixture given density/nsolvent/ratio."""
     if ratio is not None:
         ratio_arr = np.array(ratio, dtype=float)
         if nsolvent is not None:
-            counts = [max(1, int(r / ratio_arr.sum() * nsolvent)) for r in ratio_arr]
+            # largest-remainder split, so the counts sum to exactly nsolvent
+            exact = ratio_arr / ratio_arr.sum() * nsolvent
+            counts = np.floor(exact).astype(int)
+            for i in np.argsort(counts - exact, kind="stable")[: int(nsolvent) - counts.sum()]:
+                counts[i] += 1
+            counts = counts.tolist()
         else:
             masses = np.array([s.atoms.get_masses().sum() for s in solvents])
             mass_per_unit = float(np.dot(ratio_arr, masses))
             n_units = units.mol * density * volume_cm3 / mass_per_unit
-            counts = [max(1, int(r * n_units)) for r in ratio_arr]
+            counts = [round(r * n_units) for r in ratio_arr]
+        empty = [sp.resname for sp, r, n in zip(solvents, ratio_arr, counts) if r > 0 and n == 0]
+        if empty:
+            raise ValueError(
+                f"ratio={list(ratio)} gives no molecules of {', '.join(empty)} "
+                f"(counts {counts}); increase nsolvent, density or the volume."
+            )
+        _report_ratio(solvents, counts, ratio_arr)
+        if nsolvent is None:
+            _report_density(solvents, counts, density, volume_cm3)
     elif isinstance(nsolvent, (list, tuple)):
         counts = list(nsolvent)
     elif nsolvent is not None:
         counts = [int(nsolvent)]
     else:
         mass = solvents[0].atoms.get_masses().sum()
-        counts = [int(units.mol * density * (1.0 / mass) * volume_cm3)]
+        counts = [round(units.mol * density * (1.0 / mass) * volume_cm3)]
+        _report_density(solvents[:1], counts, density, volume_cm3)
     return counts
 
 
 def _concentration_to_nsolute(concentration, volume_A3):
     """Convert a Molar concentration to a solute molecule count for the given volume (Å³)."""
-    return int(concentration * volume_A3 * units.mol / ((units.m / 10) ** 3))
+    per_molar = volume_A3 * units.mol / ((units.m / 10) ** 3)
+    nsolute = round(concentration * per_molar)
+    if concentration > 0 and nsolute == 0:
+        raise ValueError(
+            f"concentration={concentration} M gives no solute molecules in {volume_A3:.0f} Å³ "
+            f"({concentration * per_molar:.2f} expected); use at least {0.5 / per_molar:.3g} M, "
+            "a larger volume, or nsolute."
+        )
+    if nsolute:
+        achieved = nsolute / per_molar
+        logger.info("  >> concentration %g M -> %d molecules per solute species (%.3g M)",
+                    concentration, nsolute, achieved)
+        _warn_if_far(concentration, achieved,
+                     f"concentration={concentration} M gives {nsolute} molecules per solute "
+                     f"species in {volume_A3:.0f} Å³, {achieved:.3g} M")
+    return nsolute
 
 
 def _validate_regions(regions, bounds, parent=None):

@@ -230,7 +230,9 @@ class SimCell:
         nsolvent : int or list of int, optional
             Explicit number of solvent molecules (alternative to *density*).
         concentration : float, optional
-            Solute concentration in Molar (alternative to *nsolute*).
+            Solute concentration in Molar (alternative to *nsolute*), rounded
+            to the nearest molecule count per species. Raises ``ValueError``
+            if that count is zero.
         conmodel : dict, optional
             Spatially varying concentration model.
         solute_pos : str, optional

@@ -355,6 +355,60 @@ class TestResolveRandomRegions:
         assert _resolve_random_regions([], (0.0, 0.0, 0.0, 20.0, 20.0, 30.0), rng) == []
 
 
+@pytest.mark.filterwarnings("ignore:ratio=:UserWarning")
+@pytest.mark.parametrize("ratio, nsolvent, expected", [
+    ([1, 1, 1], 10, [4, 3, 3]),
+    ([1, 1], 3, [2, 1]),
+])
+def test_ratio_split_preserves_nsolvent(water, na, ratio, nsolvent, expected):
+    from mdinterface.build.solvent import _compute_solvent_counts
+
+    assert _compute_solvent_counts([water, na, na][:len(ratio)], None, nsolvent, ratio, 1.0) == expected
+
+
+@pytest.mark.parametrize("density, nsolvent", [(None, 50), (1.0, None)])
+def test_ratio_without_molecules_for_a_species_raises(water, na, density, nsolvent):
+    from mdinterface.build.solvent import make_solvent_box
+
+    with pytest.raises(ValueError, match="gives no molecules of"):
+        make_solvent_box(
+            solvent=[na, water], ratio=[1, 1000], density=density, nsolvent=nsolvent,
+            volume=[20.0, 20.0, 20.0], solute=None, nsolute=None, concentration=None,
+            conmodel=None, solute_pos=None,
+        )
+
+
+@pytest.mark.parametrize("case", ["concentration", "density", "ratio"])
+def test_rounding_far_from_request_warns(water, na, case):
+    from mdinterface.build.solvent import _compute_solvent_counts, _concentration_to_nsolute
+
+    with pytest.warns(UserWarning, match="from the request"):
+        if case == "concentration":
+            _concentration_to_nsolute(0.5, 8000.0)
+        elif case == "density":
+            _compute_solvent_counts([water], 1.0, None, None, 1e-22)
+        else:
+            _compute_solvent_counts([water, na, na], None, 10, [1, 1, 1], 1.0)
+
+
+def test_conmodel_placement_failure_raises(na, monkeypatch):
+    from mdinterface.build.solvent import _place_sp
+
+    monkeypatch.setattr(na, "estimate_specie_radius", lambda: 1.0)
+    with pytest.raises(ValueError, match="Could not place"):
+        _place_sp(na, np.array([6.0, 6.0, 6.0]), [[3.0, 3.0, 3.0]], [10.0], np.random.default_rng(0))
+
+
+def test_concentration_too_low_for_one_molecule_raises(water, na):
+    from mdinterface.build.solvent import make_solvent_box
+
+    with pytest.raises(ValueError, match="gives no solute molecules"):
+        make_solvent_box(
+            solvent=water, solute=[na], nsolute=None, volume=[20.0, 20.0, 20.0],
+            density=1.0, concentration=0.1, conmodel=None, solute_pos=None,
+        )
+
+
 @pytest.mark.integration
 def test_seed_reproduces_packed_coordinates(water, na):
     from mdinterface.build.solvent import make_solvent_box
@@ -427,7 +481,7 @@ def test_bulk_solutes_exclude_pockets_and_use_accessible_volume():
                     zdim=20, regions=[pocket.fill()])
     box.build(padding=0)
     positions = box.universe.select_atoms('element Na').positions
-    expected = int(10 * (20**3 - 14**3) * units.mol / ((units.m / 10)**3))
+    expected = round(10 * (20**3 - 14**3) * units.mol / ((units.m / 10)**3))
     assert len(positions) == expected
     assert np.all(np.any((positions <= 3.1) | (positions >= 16.9), axis=1))
 

@@ -31,6 +31,12 @@ All notable changes to mdinterface are documented here.
 - `populate_box()` rejects unknown instruction types before running PACKMOL and names the valid types.
 - Deprecated `solute_pos` values (`"box"`, `"left"`, `"right"`) warn at the `SimCell.add_solvent()` call instead of emitting a `DeprecationWarning` that Python hid from users.
 - Repeated `SimCell.build()` calls tile and size the cell from the requested `xysize` instead of the previous build's final, possibly axis-permuted, dimensions.
+- `concentration` and `density` are converted to molecule counts by rounding to the nearest integer instead of truncating, which underfilled small boxes.
+- Solvent mixtures given `ratio` and `nsolvent` contain exactly `nsolvent` molecules instead of up to one fewer per species.
+- Solvent mixtures given `ratio` raise `ValueError` when a species would get no molecules instead of silently adding one.
+- Converting `concentration`, `density` or `ratio` to molecule counts logs the achieved values and warns when rounding moves them more than 10% from the request.
+- `conmodel` solute placement raises `ValueError` when a molecule cannot be placed instead of silently dropping it.
+- A positive `concentration` that yields no solute molecules in the available volume raises `ValueError` instead of silently adding no solute.
 - `SimCell.add_solvent(seed=...)` and `make_solvent_box(seed=...)` also seed PACKMOL and `conmodel` placement, so the same seed reproduces identical coordinates.
 
 ## [2.0.1] - 2026-09-28
