@@ -83,8 +83,9 @@ class Specie(object):
         Scale factor applied to covalent radii when building the bond graph.
         Increase slightly for flexible molecules with long bonds.
     name : str, optional
-        Residue name (truncated to 4 characters for PACKMOL compatibility).
-        Defaults to the chemical formula.
+        Residue name identifying this species in assembled systems and
+        exported files. Defaults to the chemical formula. Distinct species
+        added to the same SimCell must have distinct names.
     lammps_data : str, optional
         Path to a LAMMPS data file.  When provided, geometry and topology are
         read from this file and all other structural arguments are ignored.
@@ -179,13 +180,7 @@ class Specie(object):
         # assign name
         if name is None:
             name = atoms.get_chemical_formula()
-        if len(name) > 4:
-            logger.warning(
-                "Resname '%s' is longer than 4 characters and will be "
-                "truncated to '%s'. PACKMOL requires resnames <= 4 chars.",
-                name, name[:4],
-            )
-        self.resname = name[:4]
+        self.resname = name
         
         # set up atoms and generate graph of specie
         self.set_atoms(atoms, cutoff, prune_z=prune_z)
@@ -380,6 +375,27 @@ class Specie(object):
             
     def copy(self):
         return copy.deepcopy(self)
+
+    def _definition_key(self):
+        """Return a comparable description of this species, excluding coordinates."""
+        labels, indices = self.get_atom_types(return_index=True)
+        atoms = tuple(
+            (str(label), int(number), float(mass), float(charge),
+             self._stype[index].eps, self._stype[index].sig)
+            for label, index, number, mass, charge in zip(
+                labels, indices, self.atoms.numbers, self.atoms.get_masses(), self.charges)
+        )
+        edges = tuple(sorted(tuple(sorted((int(a), int(b)))) for a, b in self.graph.edges))
+        interactions = []
+        for name, key in (("bonds", "_btype"), ("angles", "_atype"),
+                          ("dihedrals", "_dtype"), ("impropers", "_itype")):
+            members, types = getattr(self, name)
+            parameters = getattr(self, key)
+            interactions.append(tuple(
+                (tuple(int(i) for i in ids), tuple(parameters[tid].values))
+                for ids, tid in zip(members, types)
+            ))
+        return atoms, edges, tuple(interactions)
     
     @property
     def charges(self):
@@ -1221,101 +1237,141 @@ class Specie(object):
 
     def relax_structure(self, optimizer='FIRE', fmax=0.05,
                        steps=200, update_positions=True, trajectory=None,
-                       logfile=None, charge=None, spin=0, **kwargs):
+                       logfile=None, charge=None, spin=None, calc=None, **kwargs):
         """
-        Relax the Specie structure using ASE or UMA optimization.
+        Relax the Specie geometry with an ASE optimizer and any ASE calculator.
+
+        The relaxation runs on a copy of the atoms, so the Specie changes only
+        when *update_positions* is true.
 
         Parameters
         ----------
         optimizer : str, default 'FIRE'
-            Optimizer for ASE method ('BFGS', 'LBFGS', 'FIRE')
+            ASE optimizer: 'BFGS', 'LBFGS' or 'FIRE'.
         fmax : float, default 0.05
-            Maximum force threshold for convergence (eV/Å)
+            Force convergence threshold in eV/Å.
         steps : int, default 200
-            Maximum number of optimization steps
+            Maximum number of optimization steps.
         update_positions : bool, default True
-            Whether to update the Specie's atomic positions after relaxation
+            Copy the relaxed positions and cell back to the Specie.
         trajectory : str, optional
-            Path to save optimization trajectory
+            Path to save the optimization trajectory.
         logfile : str, optional
-            Path to save optimization log
-        charge : int or None, default None
-            Total charge of the system. Defaults to the stored tot_charge.
-        spin : int, default 0
-            Total spin multiplicity (2S). Use >0 for open-shell systems.
+            Path to save the optimization log.
+        charge : int, optional
+            Total charge written to ``atoms.info["charge"]`` for calculators
+            that read it, such as FAIRChem UMA. Defaults to the stored total
+            charge; a conflicting value raises ``ValueError``.
+        spin : int, optional
+            Spin multiplicity (2S+1) written to ``atoms.info["spin"]`` for
+            calculators that read it, such as FAIRChem UMA. Not set by default.
+        calc : ase.calculators.calculator.Calculator, optional
+            Calculator for the energies and forces. Defaults to the calculator
+            attached to the Specie.
         **kwargs
-            Additional arguments passed to the relaxation function
+            Additional arguments passed to the ASE optimizer.
 
         Returns
         -------
-        relaxed_atoms : ase.Atoms
-            The relaxed atomic structure
-        converged : bool
-            Whether the optimization converged
+        ase.Atoms
+            The relaxed structure, with the calculator attached.
+
+        Raises
+        ------
+        ValueError
+            If no calculator is given or attached, or *charge* conflicts with
+            the stored total charge.
+
+        Warns
+        -----
+        UserWarning
+            If the optimizer does not reach *fmax* within *steps*.
         """
-
-        if charge is None:
-            charge = self._tot_charge
-
-        atoms_to_relax = self.atoms
-        atoms_to_relax.info["charge"] = charge
-        atoms_to_relax.info["spin"]   = spin
-        
+        atoms = self._calculation_copy("relax_structure", calc, charge, spin)
         relaxed_atoms = relax_structure(
-            atoms_to_relax, optimizer=optimizer, fmax=fmax, steps=steps,
+            atoms, optimizer=optimizer, fmax=fmax, steps=steps,
             trajectory=trajectory, logfile=logfile, **kwargs)
 
-        # Update positions if requested
         if update_positions:
             self.update_positions(atoms=relaxed_atoms, prune_z=False)
 
-        return
-    
-    def run_aimd(self, timestep=0.5, temperature_K=300, friction=0.001,
+        return relaxed_atoms
+
+    def run_aimd(self, timestep=0.5, temperature_K=300, friction=0.01,
               steps=1000, update_positions=True, trajectory=None,
-              logfile=None, **kwargs):
+              logfile=None, charge=None, spin=None, calc=None, seed=None, **kwargs):
         """
-        Run AIMD for the Specie structure using ASE and FAIRChem.
-    
+        Run Langevin molecular dynamics on the Specie with any ASE calculator.
+
+        The run starts from a copy of the atoms, so the Specie changes only
+        when *update_positions* is true.
+
         Parameters
         ----------
-        timestep : float, default 0.1
-            Time step for the simulation in fs.
+        timestep : float, default 0.5
+            Time step in fs.
         temperature_K : float, default 300
-            Target temperature for the Langevin dynamics in Kelvin.
-        friction : float, default 0.001
-            Frictional damping coefficient in 1/fs.
+            Langevin target temperature in Kelvin.
+        friction : float, default 0.01
+            Langevin friction coefficient in 1/fs.
         steps : int, default 1000
-            Number of time steps to run the AIMD.
+            Number of time steps.
         update_positions : bool, default True
-            Whether to update the Specie's atomic positions after AIMD.
+            Copy the final positions and cell back to the Specie.
         trajectory : str, optional
             Path to save the MD trajectory.
         logfile : str, optional
             Path to save the MD log.
+        charge : int, optional
+            Total charge written to ``atoms.info["charge"]``; see
+            :meth:`relax_structure`.
+        spin : int, optional
+            Spin multiplicity (2S+1) written to ``atoms.info["spin"]``; see
+            :meth:`relax_structure`.
+        calc : ase.calculators.calculator.Calculator, optional
+            Calculator for the energies and forces. Defaults to the calculator
+            attached to the Specie.
+        seed : int, optional
+            Seed for the initial velocities and the Langevin noise.
         **kwargs
             Additional arguments passed to the Langevin integrator.
-    
+
         Returns
         -------
-        None
+        ase.Atoms
+            The structure at the end of the run, with the calculator attached.
+
+        Raises
+        ------
+        ValueError
+            If no calculator is given or attached, or *charge* conflicts with
+            the stored total charge.
         """
-        
-        atoms_to_simulate = self.atoms
-        atoms_to_simulate.info["charge"] = self._tot_charge
-        atoms_to_simulate.info["spin"] = 0  # Update this if needed
-    
-        # Call the previously defined function to perform AIMD
-        run_aimd(atoms_to_simulate, timestep=timestep, temperature_K=temperature_K,
-                 friction=friction, steps=steps, trajectory=trajectory,
-                 logfile=logfile, **kwargs)
-    
-        # Update positions if requested
+        atoms = self._calculation_copy("run_aimd", calc, charge, spin)
+        final_atoms = run_aimd(atoms, timestep=timestep, temperature_K=temperature_K,
+                               friction=friction, steps=steps, trajectory=trajectory,
+                               logfile=logfile, seed=seed, **kwargs)
+
         if update_positions:
-            self.update_positions(atoms=atoms_to_simulate, prune_z=False)
-        
-        return
-    
+            self.update_positions(atoms=final_atoms, prune_z=False)
+
+        return final_atoms
+
+    def _calculation_copy(self, method, calc, charge, spin):
+        """Copy of the atoms with a calculator and charge/spin info for ASE runs."""
+        calc = calc if calc is not None else self.atoms.calc
+        if calc is None:
+            raise ValueError(
+                f"{method} needs an ASE calculator: pass calc=..., or attach one "
+                "with Specie(calc=...) or assign_calculator()."
+            )
+        atoms = self.atoms.copy()
+        atoms.calc = calc
+        atoms.info["charge"] = self._resolve_charge(charge)
+        if spin is not None:
+            atoms.info["spin"] = spin
+        return atoms
+
     def _find_rings(self, max_ring_size=8):
         return find_rings(self.graph, max_ring_size=max_ring_size)
 

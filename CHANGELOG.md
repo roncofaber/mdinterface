@@ -4,6 +4,48 @@ All notable changes to mdinterface are documented here.
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-01
+
+Requires Python 3.11 and makes solvent building reproducible and explicit: seeds cover PACKMOL, molecule counts are rounded and reported, and impossible requests raise instead of silently dropping molecules. Relaxation and MD work with any ASE calculator, and LAMMPS data files written by LAMMPS or mdinterface read back reliably.
+
+### Added
+- `mdinterface.MDInterfaceDeprecationWarning` marks deprecated options and subclasses `FutureWarning` so the warnings are visible by default.
+- `run_aimd()` and `Specie.run_aimd()` accept `seed` to reproduce the initial velocities and thermostat noise.
+
+### Changed
+- mdinterface requires Python 3.11 or newer.
+- Dependency floors are raised to tested releases (MDAnalysis 2.7.0, ASE 3.23.0, NumPy 1.23.2, NetworkX 2.6.2 and SciPy 1.9.2, now declared directly), and the `configparser` backport is no longer installed.
+- The undocumented `mdinterface.read` trajectory modules and the `mdinterface.utils.poisson` and `mdinterface.utils.units` helpers are removed; use mdatlas for LAMMPS trajectory analysis.
+- `populate_box()` no longer accepts the `"zfixed"` instruction, which ignored its coordinates and placed molecules anywhere along z.
+- `make_solvent_box()` no longer accepts `species` and takes keyword arguments only.
+- `Specie` names are no longer truncated to 4 characters, so default names are the full chemical formula.
+- `SimCell.write_lammps()` labels data-file sections with style comments such as `Atoms # full` and `Dihedral Coeffs # opls`, so files identify their parameter format.
+- `Specie.relax_structure()`, `run_aimd()` and `Specie.run_aimd()` use any ASE calculator, passed as `calc` or attached, and raise `ValueError` when there is none, instead of always loading FAIRChem UMA on a CUDA device for MD.
+- `Specie.relax_structure(charge=...)` raises `ValueError` when the charge conflicts with the stored total charge, as the charge-estimation methods do.
+- `run_aimd()` and `Specie.run_aimd()` default to a Langevin friction of 0.01 /fs, replacing 0.1 /fs and 0.001 /fs respectively.
+- `run_aimd()` and `Specie.run_aimd()` no longer fix the center of mass by default, following ASE's recommendation for correct NVT sampling; pass `fixcm=True` to restore it.
+
+### Fixed
+- `Specie(lammps_data=...)` and `read_lammps_data_file()` read LAMMPS `write_data` output and mdinterface's own exports, including atomic-style files, five-term `multi/harmonic` dihedrals, velocities, type labels, `PairIJ Coeffs`, unsorted atom IDs and files without coefficient sections, whose parameters load unset with a logged warning.
+- `read_lammps_data_file()` raises `ValueError` for unsupported sections, styles or coefficient layouts, including OpenFF Fourier torsions, instead of misreading them.
+- `SimCell.write_lammps(atom_style="atomic")` omits bonded topology and bonded coefficients, which LAMMPS rejects for the atomic style.
+- `SimCell.write_lammps()` raises `ValueError` for atom styles other than `full` or `atomic` instead of writing an empty Atoms section.
+- `SimCell.build()` assigns packed molecules to species by packing order, so molecules no longer receive another species' topology when names coincide.
+- `SimCell.build()` raises an error when PACKMOL output does not match the packing instructions instead of silently dropping molecules.
+- `SimCell` layer methods raise `ValueError` when a different species reuses a name already in the cell.
+- Repeated `SimCell.build()` calls tile and size the cell from the requested `xysize` instead of the previous build's final, possibly axis-permuted, dimensions.
+- `SimCell.build(hijack=...)` raises `ValueError` when the atom count differs from the built system and warns when element symbols differ, instead of failing with a NumPy shape error or silently mapping the topology onto the wrong atoms.
+- `populate_box()` rejects unknown instruction types before running PACKMOL and names the valid types.
+- Deprecated `solute_pos` values (`"box"`, `"left"`, `"right"`) warn at the `SimCell.add_solvent()` call instead of emitting a `DeprecationWarning` that Python hid from users.
+- `SimCell.add_solvent(seed=...)` and `make_solvent_box(seed=...)` also seed PACKMOL and `conmodel` placement, so the same seed reproduces identical coordinates.
+- `concentration` and `density` are converted to molecule counts by rounding instead of truncating, which underfilled small boxes, and `ratio` with `nsolvent` gives exactly `nsolvent` molecules.
+- Molecule counts derived from `concentration`, `density` or `ratio` are logged, and a warning is emitted when rounding moves them more than 10% from the request.
+- A positive `concentration` or a `ratio` entry that yields no molecules raises `ValueError` instead of silently adding none or one.
+- `conmodel` solute placement raises `ValueError` when a molecule cannot be placed instead of silently dropping it.
+- `Specie.relax_structure()` and `Specie.run_aimd()` work on a copy, return the final `ase.Atoms` and update the Specie only when `update_positions=True`, which `run_aimd` previously ignored.
+- `Specie.relax_structure()` and `Specie.run_aimd()` no longer write spin multiplicity 0 to `atoms.info["spin"]` by default, an unphysical input that FAIRChem UMA accepted.
+- `relax_structure()` warns when the optimizer does not converge instead of only logging it.
+
 ## [2.0.1] - 2026-09-28
 
 Fixes GROMACS topology generation and validation for single- and multi-species systems, with LAMMPS/GROMACS energy and force regression coverage. Charge audits now report numerical noise near zero as `0.0` without changing atomic partial charges.

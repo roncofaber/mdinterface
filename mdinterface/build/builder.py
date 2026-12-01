@@ -9,6 +9,7 @@ Add slabs, solvent regions, and vacuum gaps one step at a time, then call
 
 import logging
 import json
+import warnings
 from pathlib import Path
 import tempfile
 from collections import Counter
@@ -19,6 +20,7 @@ from mdinterface.io.lammpswriter import DATAWriter, write_lammps_coefficients
 from mdinterface.io.gromacswriter import write_gromacs_itp, write_gromacs_top, _prepare_species
 from mdinterface.build.box import make_interface_slab, add_component
 from mdinterface.build.regions import FilledRegion
+from mdinterface.build.solvent import _warn_deprecated_solute_pos
 from mdinterface.build.compartment import (
     Compartment, SlabCompartment, SolventCompartment, VacuumCompartment,
 )
@@ -132,6 +134,7 @@ class SimCell:
         self._ysize = ysize
         self._layers: List[Compartment] = []
         self._all_species: List[Any] = []
+        self._definitions: dict = {}
         self._universe: Optional[mda.Universe] = None
         
         log_banner(logger, "mdinterface :: SimCell", f"version {_get_mdi_version()}")
@@ -153,11 +156,12 @@ class SimCell:
             Number of unit-cell layers to stack along Z.
         """
         slab_sp = species.copy()
+        key = slab_sp._definition_key()
         slab_idx = sum(1 for lay in self._layers if isinstance(lay, SlabCompartment))
         suffix = f"_s{slab_idx}"
         for atom in slab_sp._stype:
             atom.set_label(atom.label + suffix)
-        self._register(slab_sp)
+        self._register(slab_sp, keys=[key])
         self._layers.append(SlabCompartment(species=slab_sp, nlayers=nlayers, label="slab"))
         logger.info("  + slab     %s,  %d layer(s)",
                     getattr(slab_sp, "resname", "?"), nlayers)
@@ -182,11 +186,12 @@ class SimCell:
             Number of repeat units to stack along Z (usually 1).
         """
         slab_sp = species.copy()
+        key = slab_sp._definition_key()
         slab_idx = sum(1 for lay in self._layers if isinstance(lay, SlabCompartment))
         suffix = f"_s{slab_idx}"
         for atom in slab_sp._stype:
             atom.set_label(atom.label + suffix)
-        self._register(slab_sp)
+        self._register(slab_sp, keys=[key])
         self._layers.append(SlabCompartment(species=slab_sp, nlayers=nlayers, label="prebuilt"))
         logger.info("  + prebuilt %s,  %d layer(s)",
                     getattr(slab_sp, "resname", "?"), nlayers)
@@ -226,7 +231,9 @@ class SimCell:
         nsolvent : int or list of int, optional
             Explicit number of solvent molecules (alternative to *density*).
         concentration : float, optional
-            Solute concentration in Molar (alternative to *nsolute*).
+            Solute concentration in Molar (alternative to *nsolute*), rounded
+            to the nearest molecule count per species. Raises ``ValueError``
+            if that count is zero.
         conmodel : dict, optional
             Spatially varying concentration model.
         solute_pos : str, optional
@@ -261,9 +268,12 @@ class SimCell:
             concentration use the remaining volume. Cannot be combined with
             ``conmodel`` or ``solute_pos="center"``.
         seed : int, optional
-            Seed for the RNG used to resolve ``center="random"`` regions.
-            Pass the same seed to reproduce an identical placement.
+            Seed for every random choice in this layer: ``center="random"``
+            regions, ``conmodel`` positions and the PACKMOL seed. The same seed
+            and inputs reproduce identical coordinates, so two identical layers
+            given the same seed are exact copies.
         """
+        _warn_deprecated_solute_pos(solute_pos, stacklevel=2)
         if zdim is None:
             raise ValueError("'zdim' is required for add_solvent()")
         if dilate <= 0:
@@ -370,7 +380,10 @@ class SimCell:
         hijack : ase.Atoms, optional
             After assembly, override both positions and cell dimensions with
             this external ``ase.Atoms`` object. Useful when you have a
-            pre-relaxed structure you want to map the topology onto.
+            pre-relaxed structure you want to map the topology onto. It must
+            hold the same atoms in the same order as the built system: a
+            different atom count raises ``ValueError``, and differing element
+            symbols emit a ``UserWarning``.
         stack_axis : str, optional
             Axis along which layers are stacked in the output file.
             Assembly always happens along Z; a final coordinate permutation
@@ -393,9 +406,8 @@ class SimCell:
         xsize, ysize, cell_ref, do_match = self._resolve_xy(match_cell)
         xsize, ysize = self._fit_slabs(xsize, ysize, cell_ref)
 
-        all_sp_univs = [sp.to_universe() for sp in self._all_species]
         system, zdim, first_layer_zdim = self._stack_layers(
-            xsize, ysize, all_sp_univs, padding, layered, do_match
+            xsize, ysize, padding, layered, do_match
         )
 
         system.dimensions = [xsize, ysize, zdim] + [90, 90, 90]
@@ -417,7 +429,18 @@ class SimCell:
             logger.info("  >> system centered on first layer (shift %.2f Å)", shift)
 
         if hijack is not None:
-            system.dimensions = hijack.get_cell_lengths_and_angles()
+            if len(hijack) != len(system.atoms):
+                raise ValueError(f"hijack has {len(hijack)} atoms but the built system has {len(system.atoms)}; "
+                                 "it must contain the same atoms in the same order.")
+            built, given = list(system.atoms.elements), hijack.get_chemical_symbols()
+            differ = [i for i, (a, b) in enumerate(zip(built, given)) if a != b]
+            if differ:
+                i = differ[0]
+                warnings.warn(f"hijack elements differ from the built system at {len(differ)} of {len(built)} atoms "
+                              f"(first: atom {i} is {given[i]} in hijack, {built[i]} in the system); check the atom order, "
+                              "or the element symbols if hijack comes from a LAMMPS dump without an element column.",
+                              UserWarning, stacklevel=2)
+            system.dimensions = hijack.cell.cellpar()
             system.atoms.positions = hijack.get_positions()
             logger.info("  >> positions and cell overridden by hijack ase.Atoms")
 
@@ -425,8 +448,6 @@ class SimCell:
             system, xsize, ysize = self._apply_stack_axis(system, xsize, ysize, zdim, stack_axis)
 
         self._universe = system
-        self._xsize = xsize
-        self._ysize = ysize
         
         return
 
@@ -453,7 +474,8 @@ class SimCell:
         filename : str
             Output file path.
         atom_style : str
-            LAMMPS atom style (``"full"`` or ``"atomic"``).
+            LAMMPS atom style, ``"full"`` or ``"atomic"``. Atomic exports
+            contain no charges or bonded topology.
         write_coeff : bool
             Whether to write force-field coefficient blocks.
         metadata : str, optional
@@ -469,13 +491,13 @@ class SimCell:
         """
         if self._universe is None:
             raise RuntimeError("Call build() before write_lammps().")
+        if atom_style not in {"full", "atomic"}:
+            raise ValueError(f"atom_style must be 'full' or 'atomic', got {atom_style!r}.")
         if metadata is not None:
             if Path(metadata).resolve() == Path(filename).resolve():
                 raise ValueError("Metadata and LAMMPS data paths must differ.")
             if Path(metadata).exists():
                 raise FileExistsError(metadata)
-            if atom_style not in {"full", "atomic"}:
-                raise ValueError("Metadata supports full or atomic exports.")
             if not hasattr(self._universe.atoms, "elements"):
                 raise ValueError("Metadata requires explicit atom elements.")
             if atom_style == "full" and not hasattr(self._universe.atoms, "charges"):
@@ -500,7 +522,7 @@ class SimCell:
         logger.info("  >> LAMMPS data file: %s  (style=%s,  coeff=%s)", filename, atom_style, write_coeff)
         system = self._universe.copy()
 
-        if not write_coeff:
+        if not write_coeff or atom_style == "atomic":
             for attr in ["bonds", "angles", "dihedrals", "impropers"]:
                 try:
                     system.del_TopologyAttr(attr)
@@ -759,7 +781,6 @@ class SimCell:
         self,
         xsize: float,
         ysize: float,
-        all_sp_univs: list,
         padding: float,
         layered: bool,
         do_match: bool,
@@ -787,8 +808,7 @@ class SimCell:
                 name  = getattr(layer.species, "resname", "?")
                 log_subheader(logger, f"Layer {tag}")
                 logger.info("  >> %s: %s,  %d layer(s)", layer.label, name, layer.nlayers)
-                slab_u = layer.build(xsize, ysize, all_sp_univs,
-                                     layered=layered, do_match=do_match)
+                slab_u = layer.build(xsize, ysize, layered=layered, do_match=do_match)
                 zdim_before = zdim
                 system, zdim = add_component(system, slab_u, zdim, padding=padding)
                 sx, sy, sz = slab_u.dimensions[:3]
@@ -810,7 +830,7 @@ class SimCell:
                 logger.info("  >> solvent: %s", solv_names)
                 if layer.density is not None:
                     logger.info("  >> density: %.2f g/cm³", layer.density)
-                solv_box = layer.build(xsize, ysize, all_sp_univs)
+                solv_box = layer.build(xsize, ysize)
                 if solv_box is not None:
                     zdim_before = zdim
                     system, zdim = add_component(system, solv_box, zdim, padding=padding)
@@ -947,10 +967,21 @@ class SimCell:
         logger.info("  >> axis permuted Z -> %s", stack_axis.upper())
         return system, new_xsize, new_ysize
 
-    def _register(self, *species: Any) -> None:
-        """Add species to the global registry if not already present."""
+    def _register(self, *species: Any, keys: Optional[List[Any]] = None) -> None:
+        """Add species to the registry, rejecting a name used by a different species definition."""
+        species = [sp for sp in species if sp is not None]
+        if keys is None:
+            keys = [sp._definition_key() for sp in species]
+        definitions = dict(self._definitions)
+        for sp, key in zip(species, keys):
+            if definitions.setdefault(sp.resname, key) != key:
+                raise ValueError(
+                    f"Species name {sp.resname!r} is already used by a different species in this "
+                    "SimCell. Give each distinct species its own name, e.g. Specie(..., name='ETOH')."
+                )
+        self._definitions = definitions
         for sp in species:
-            if sp is not None and not any(s is sp for s in self._all_species):
+            if not any(s is sp for s in self._all_species):
                 self._all_species.append(sp)
 
     @staticmethod

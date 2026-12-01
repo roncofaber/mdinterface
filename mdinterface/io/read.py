@@ -26,131 +26,310 @@ from mdinterface.utils.auxiliary import mass2symbol
 
 #%%
 
+_SECTIONS = {
+    "masses": "masses",
+    "pair coeffs": "pair_coeff",
+    "pairij coeffs": "pairij_coeff",
+    "bond coeffs": "bond_coeff",
+    "angle coeffs": "angle_coeff",
+    "dihedral coeffs": "dihedral_coeff",
+    "improper coeffs": "improper_coeff",
+    "atoms": "atoms",
+    "bonds": "bonds",
+    "angles": "angles",
+    "dihedrals": "dihedrals",
+    "impropers": "impropers",
+}
+
+# Velocities and type-label names do not affect the parsed topology.
+_IGNORED_SECTIONS = {"velocities", "atom type labels", "bond type labels", "angle type labels",
+                     "dihedral type labels", "improper type labels"}
+
+_STYLES = {
+    "atoms": ("full", "atomic"),
+    "pair_coeff": ("lj/cut",),
+    "pairij_coeff": ("lj/cut",),
+    "bond_coeff": ("harmonic",),
+    "angle_coeff": ("harmonic",),
+    "dihedral_coeff": ("opls", "multi/harmonic"),
+    "improper_coeff": ("cvff",),
+}
+
+# Accepted value counts per coefficient row; other counts indicate a different style.
+_VALUE_COUNTS = {
+    "masses": (1,),
+    "pair_coeff": (2,),
+    "pairij_coeff": (2, 3),
+    "bond_coeff": (2,),
+    "angle_coeff": (2,),
+    "dihedral_coeff": (4, 5),
+    "improper_coeff": (3,),
+}
+
+_STYLE_VALUE_COUNTS = {("dihedral_coeff", "opls"): (4,), ("dihedral_coeff", "multi/harmonic"): (5,)}
+
+_COEFFS_FOR = {"bonds": "bond_coeff", "angles": "angle_coeff",
+               "dihedrals": "dihedral_coeff", "impropers": "improper_coeff"}
+
+
+def _section_name(key):
+    return key.replace("pairij", "PairIJ").replace("_coeff", " coeffs").replace("_", " ")
+
+
+def _read_sections(filename):
+    """Return {section key: (style comment or None, rows)} for a LAMMPS data file."""
+    sections = {}
+    seen = set()
+    rows = None
+    with open(filename, "r") as file:
+        next(file, None)
+        for line in file:
+            body, _, comment = line.partition("#")
+            body = body.strip()
+            if not body:
+                continue
+            if body[0].isalpha():
+                name = body.lower()
+                if name in seen:
+                    raise ValueError(f"Duplicate LAMMPS data section {body!r} in {filename}.")
+                seen.add(name)
+                if name in _IGNORED_SECTIONS:
+                    rows = None
+                    continue
+                key = _SECTIONS.get(name)
+                if key is None:
+                    raise ValueError(f"Unsupported LAMMPS data section {body!r} in {filename}.")
+                sections[key] = (comment.strip() or None, [])
+                rows = sections[key][1]
+            elif rows is not None:
+                rows.append(body.split())
+    return sections
+
+
+def _check_style(key, style):
+    if style is None:
+        return
+    name = style.split()[0]
+    allowed = _STYLES[key]
+    supported = name.startswith(allowed[0]) if key in ("pair_coeff", "pairij_coeff") else name in allowed
+    if not supported:
+        raise ValueError(
+            f"Unsupported LAMMPS {_section_name(key)} style {style!r}; "
+            f"mdinterface reads {' / '.join(allowed)} only."
+        )
+
+
+def _check_atom_rows(sections):
+    rows = sections.get("atoms", (None, []))[1]
+    lengths = {len(row) for row in rows}
+    if lengths <= {7, 10} or lengths <= {5, 8}:
+        if lengths <= {5, 8} and rows and any(key in sections for key in _COEFFS_FOR):
+            raise ValueError("LAMMPS atomic-style data files cannot contain bonded topology.")
+        return
+    row = next(row for row in rows if len(row) not in (7, 10))
+    raise ValueError(
+        f"LAMMPS Atoms row has {len(row)} fields; mdinterface reads the full "
+        f"(id molecule type charge x y z [ix iy iz]) or atomic (id type x y z [ix iy iz]) "
+        f"atom style: {' '.join(row)}"
+    )
+
+
+def _is_integer_token(token):
+    return token.lstrip("-").isdigit()
+
+
+def _check_fourier_dihedrals(sections):
+    """Reject uncommented single-term Fourier torsions, which have as many values as OPLS rows."""
+    if "dihedral_coeff" not in sections:
+        return
+    style, rows = sections["dihedral_coeff"]
+    if style is not None or not rows:
+        return
+    if all(len(row) == 5 and row[1] == "1" and _is_integer_token(row[3]) and int(row[3]) >= 1
+           and row[4] in ("0", "180") for row in rows):
+        raise ValueError(
+            "LAMMPS Dihedral Coeffs have the single-term Fourier layout (m K n d), as written by "
+            "OpenFF Interchange; mdinterface reads OPLS dihedrals only. Add a style comment if "
+            "these are OPLS coefficients."
+        )
+
+
+def _coefficient_table(sections, key, parse, ids=1):
+    if key not in sections:
+        return None
+    table = {}
+    style = (sections[key][0] or "").split()
+    counts = _STYLE_VALUE_COUNTS.get((key, style[0] if style else None), _VALUE_COUNTS[key])
+    for row in sections[key][1]:
+        values = row[ids:]
+        if len(values) not in counts:
+            raise ValueError(
+                f"LAMMPS {_section_name(key)} row has {len(values)} values, expected "
+                f"{' or '.join(map(str, counts))}; the file may use an unsupported style: {' '.join(row)}"
+            )
+        try:
+            table[tuple(int(i) for i in row[:ids]) if ids > 1 else int(row[0])] = parse(values)
+        except ValueError as exc:
+            raise ValueError(f"Malformed LAMMPS {_section_name(key)} row: {' '.join(row)}") from exc
+    return table
+
+
+def _parse_improper(values):
+    K, d, n = float(values[0]), int(values[1]), int(values[2])
+    if d not in (-1, 1) or not 0 <= n <= 6:
+        raise ValueError(f"CVFF improper requires d = +/-1 and n = 0..6, got d={d}, n={n}")
+    return [K, d, n]
+
+
+def _pair_table(sections):
+    if "pair_coeff" in sections and "pairij_coeff" in sections:
+        raise ValueError("LAMMPS data file contains both Pair Coeffs and PairIJ Coeffs.")
+    if "pairij_coeff" not in sections:
+        return _coefficient_table(sections, "pair_coeff", lambda v: (float(v[0]), float(v[1])))
+    pairs = _coefficient_table(sections, "pairij_coeff", lambda v: (float(v[0]), float(v[1])), ids=2)
+    table = {i: value for (i, j), value in pairs.items() if i == j}
+    cross = {(i, j): value for (i, j), value in pairs.items() if i != j}
+    for i, j in cross:
+        if i not in table or j not in table:
+            raise ValueError(f"LAMMPS PairIJ Coeffs lack diagonal entries for types {i} and {j}.")
+
+    def follows(sigma_rule):
+        for (i, j), (eps, sig) in cross.items():
+            (eps_i, sig_i), (eps_j, sig_j) = table[i], table[j]
+            if not np.isclose(eps, np.sqrt(eps_i * eps_j), rtol=1e-4, atol=1e-6):
+                return False
+            # sigma has no effect when the cross-term epsilon is zero
+            if eps != 0 and not np.isclose(sig, sigma_rule(sig_i, sig_j), rtol=1e-4, atol=1e-6):
+                return False
+        return True
+
+    if follows(lambda a, b: np.sqrt(a * b)):
+        return table
+    if follows(lambda a, b: (a + b) / 2):
+        logger.warning(
+            "LAMMPS PairIJ Coeffs follow arithmetic mixing; mdinterface keeps per-type LJ parameters "
+            "and its GROMACS export assumes geometric mixing."
+        )
+        return table
+    raise ValueError(
+        "LAMMPS PairIJ Coeffs contain cross terms that follow neither geometric nor arithmetic "
+        "mixing; mdinterface stores per-type LJ parameters only."
+    )
+
+
+def _lookup(table, type_id, key):
+    if table is None:
+        return None
+    if type_id not in table:
+        raise ValueError(f"LAMMPS {_section_name(key)} section has no entry for type {type_id}.")
+    return table[type_id]
+
+
 def read_lammps_data_file(filename, pbc=False, ato_start_idx=0, is_snippet=False):
+    """
+    Read a LAMMPS data file into ASE atoms and mdinterface topology objects.
+
+    Supports ``full`` and ``atomic`` atom styles with LJ (``lj/cut...``) pair coefficients,
+    harmonic bonds and angles, OPLS or five-term multi/harmonic dihedrals and
+    CVFF impropers. Section
+    style comments and the number of values per row are validated, velocities
+    and type-label sections are ignored, and atoms may appear in any ID order.
+    ``PairIJ Coeffs`` are accepted when cross terms follow geometric mixing.
+    Missing coefficient sections leave the corresponding parameters unset and
+    log a warning.
+
+    Parameters
+    ----------
+    filename : str or path-like
+        LAMMPS data file.
+    pbc : bool, default False
+        Keep the periodic cell; otherwise the cell and periodicity are removed.
+    ato_start_idx : int, default 0
+        Offset added to atom indices in generated atom-type labels.
+    is_snippet : bool, default False
+        Mark generated atom-type labels as belonging to a parameterization snippet.
+
+    Returns
+    -------
+    tuple
+        ``(system, atoms, bonds, angles, dihedrals, impropers)`` where
+        *system* is an ``ase.Atoms`` sorted by atom ID.
+
+    Raises
+    ------
+    ValueError
+        If the file contains unsupported sections or styles, or coefficients
+        are missing for individual types.
+    """
     logger.debug("Reading LAMMPS data file: %s", filename)
-    system = ase.io.lammpsdata.read_lammps_data(filename)
-    
+    sections = _read_sections(filename)
+    for key in _STYLES:
+        if key in sections:
+            _check_style(key, sections[key][0])
+    _check_atom_rows(sections)
+    _check_fourier_dihedrals(sections)
+
+    try:
+        system = ase.io.lammpsdata.read_lammps_data(filename)
+    except Exception as exc:
+        raise ValueError(f"ASE could not read LAMMPS data file {filename}: {exc}") from exc
     if not pbc:
         system.set_pbc(False)
         system.set_cell(None)
 
-    symbols = system.get_chemical_symbols()
-    unique_symbols = set(symbols)
-    
-    pair_coeff     = []
-    bond_coeff     = []
-    angle_coeff    = []
-    dihedral_coeff = []
-    improper_coeff = []
-
-    atoms     = []
-    atosym    = []
-    bonds     = []
-    angles    = []
-    dihedrals = []
-    impropers = []
-
-    section_map = {
-        "masses"     :     "masses",
-        'pair coeffs':     'pair_coeff',
-        'bond coeffs':     'bond_coeff',
-        'angle coeffs':    'angle_coeff',
-        'dihedral coeffs': 'dihedral_coeff',
-        'improper coeffs': 'improper_coeff',
-        'atoms':            'atoms',
-        'bonds':            'bonds',
-        'angles':           'angles',
-        'dihedrals':        'dihedrals',
-        'impropers':        'impropers'
+    unique_symbols = set(system.get_chemical_symbols())
+    masses = _coefficient_table(sections, "masses", lambda v: float(v[0])) or {}
+    pair_coeff = _pair_table(sections)
+    coeffs = {
+        "bond_coeff": _coefficient_table(sections, "bond_coeff", lambda v: (float(v[0]), float(v[1]))),
+        "angle_coeff": _coefficient_table(sections, "angle_coeff", lambda v: (float(v[0]), float(v[1]))),
+        "dihedral_coeff": _coefficient_table(sections, "dihedral_coeff", lambda v: [float(x) for x in v]),
+        "improper_coeff": _coefficient_table(sections, "improper_coeff", _parse_improper),
     }
+    missing = [] if pair_coeff is not None else ["pair_coeff"]
+    missing += [key for section, key in _COEFFS_FOR.items() if section in sections and coeffs[key] is None]
+    if missing:
+        logger.warning("LAMMPS data file %s has no %s; these parameters are left unset.",
+                       filename, ", ".join(_section_name(key) for key in missing))
 
-    with open(filename, "r") as file:
-        to_read = None
+    atoms = []
+    for atom_id, atom_type in zip(system.arrays["id"], system.arrays["type"]):
+        atom_type = int(atom_type)
+        if atom_type not in masses:
+            raise ValueError(f"LAMMPS Masses section has no entry for atom type {atom_type}.")
+        try:
+            symbol = mass2symbol(masses[atom_type], unique_symbols)
+        except ValueError as exc:
+            raise ValueError(
+                f"LAMMPS atom type {atom_type} has mass {masses[atom_type]}, which matches no element "
+                "within 0.1 g/mol; coarse-grained, Drude or virtual sites are not supported."
+            ) from exc
+        index = str(ato_start_idx + int(atom_id) - 1).zfill(3)
+        atom_name = f"{symbol}_{index}sn" if is_snippet else f"{symbol}_{index}"
+        eps, sig = _lookup(pair_coeff, atom_type, "pair_coeff") or (None, None)
+        atoms.append(Atom(symbol, atom_name, eps, sig, atoid=atom_type - 1))
 
-        for line in file:
-            line = line.strip()
+    position = {int(atom_id): index for index, atom_id in enumerate(system.arrays["id"])}
 
-            if not line:
-                continue
+    def labels(row, count, section):
+        try:
+            return [atoms[position[int(atom_id)]].label for atom_id in row[2:2 + count]]
+        except (KeyError, ValueError, IndexError) as exc:
+            raise ValueError(f"LAMMPS {section} row references an unknown atom: {' '.join(row)}") from exc
 
-            section_key = line.lower()
+    def rows(section):
+        return sections[section][1] if section in sections else []
 
-            if section_key in section_map:
-                to_read = section_map[section_key]
-                continue
-
-            line = line.split('#')[0].split()
-
-            if to_read == "masses":
-                mass = float(line[1])
-                atosym.append(mass2symbol(mass, unique_symbols))
-                
-            elif to_read == "pair_coeff":
-                eps = float(line[1])
-                sig = float(line[2])
-                pair_coeff.append([eps, sig])
-
-            elif to_read == "bond_coeff":
-                kr = float(line[1])
-                r0 = float(line[2])
-                bond_coeff.append([kr, r0])
-
-            elif to_read == "angle_coeff":
-                kr = float(line[1])
-                theta0 = float(line[2])
-                angle_coeff.append([kr, theta0])
-
-            elif to_read == "dihedral_coeff":
-                values = [float(ii) for ii in line[1:]]
-                dihedral_coeff.append(values)
-
-            elif to_read == "improper_coeff":
-                values = [float(line[1]), int(line[2]), int(line[3])]
-                improper_coeff.append(values)
-
-            elif to_read == "atoms":
-                atoidx = ato_start_idx + (int(line[0]) - 1)
-                atotyp = int(line[2]) - 1
-                eps, sig = pair_coeff[atotyp]
-                symbol   = atosym[atotyp]
-                
-                if not is_snippet:
-                    atom_name = f"{symbol}_{str(atoidx).zfill(3)}"
-                else:
-                    atom_name = f"{symbol}_{str(atoidx).zfill(3)}sn"
-                
-                atom = Atom(symbol, atom_name, eps, sig, atoid=atotyp)
-                atoms.append(atom)
-
-            elif to_read == "bonds":
-                idx1 = int(line[2]) - 1
-                idx2 = int(line[3]) - 1
-                kr, r0 = bond_coeff[int(line[1]) - 1]
-                bond = Bond(atoms[idx1].label, atoms[idx2].label, kr, r0)
-                bonds.append(bond)
-
-            elif to_read == "angles":
-                idx1 = int(line[2]) - 1
-                idx2 = int(line[3]) - 1
-                idx3 = int(line[4]) - 1
-                kr, theta0 = angle_coeff[int(line[1]) - 1]
-                angle = Angle(atoms[idx1].label, atoms[idx2].label, atoms[idx3].label, kr, theta0)
-                angles.append(angle)
-
-            elif to_read == "dihedrals":
-                idxs = [int(ii) - 1 for ii in line[2:]]
-                values = dihedral_coeff[int(line[1]) - 1]
-                dihedral = Dihedral(atoms[idxs[0]].label, atoms[idxs[1]].label,
-                                    atoms[idxs[2]].label, atoms[idxs[3]].label, *values)
-                dihedrals.append(dihedral)
-
-            elif to_read == "impropers":
-                idxs = [int(ii) - 1 for ii in line[2:]]
-                values = improper_coeff[int(line[1]) - 1]
-                improper = Improper(atoms[idxs[0]].label, atoms[idxs[1]].label,
-                                    atoms[idxs[2]].label, atoms[idxs[3]].label,
-                                    K=values[0], d=values[1], n=values[2])
-                impropers.append(improper)
+    bonds = [Bond(*labels(row, 2, "bonds"), *(_lookup(coeffs["bond_coeff"], int(row[1]), "bond_coeff") or (None, None)))
+             for row in rows("bonds")]
+    angles = [Angle(*labels(row, 3, "angles"), *(_lookup(coeffs["angle_coeff"], int(row[1]), "angle_coeff") or (None, None)))
+              for row in rows("angles")]
+    dihedrals = [Dihedral(*labels(row, 4, "dihedrals"), *(_lookup(coeffs["dihedral_coeff"], int(row[1]), "dihedral_coeff") or ()))
+                 for row in rows("dihedrals")]
+    impropers = []
+    for row in rows("impropers"):
+        K, d, n = _lookup(coeffs["improper_coeff"], int(row[1]), "improper_coeff") or (None, 1, 0)
+        impropers.append(Improper(*labels(row, 4, "impropers"), K=K, d=d, n=n))
 
     system.new_array("stype", np.array(atoms))
     label_index = {atom.label: index for index, atom in enumerate(atoms)}

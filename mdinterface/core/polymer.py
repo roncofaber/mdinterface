@@ -73,7 +73,7 @@ class Polymer(Specie):
     """
 
     def __init__(self, monomers=None, charges=None, atom_types=None, bonds=None,
-                 angles=None, dihedrals=None, impropers=None, lj={}, cutoff=1.0,
+                 angles=None, dihedrals=None, impropers=None, lj=None, cutoff=1.0,
                  name=None, lammps_data=None, fix_missing=False, chg_scaling=1.0,
                  pbc=False, ligpargen=False, tot_charge=None, nrep=None,
                  sequence=None, refine_polymer=False, charge_correction="none", cap_element="H"):

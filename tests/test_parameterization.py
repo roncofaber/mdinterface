@@ -4,7 +4,6 @@ import networkx as nx
 import numpy as np
 import pytest
 from ase import Atoms
-from rdkit import Chem
 
 from mdinterface import Specie, Polymer, SimCell
 from mdinterface.core.topology import Atom, Bond, Angle, Dihedral

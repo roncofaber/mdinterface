@@ -17,9 +17,10 @@ import numpy as np
 import MDAnalysis as mda
 from ase import units
 
-from mdinterface.build.box import populate_box
+from mdinterface.build.box import populate_box, _molecule_count
 from mdinterface.build.continuum2sim import discretize_concentration
-from mdinterface.build.regions import Region, Box, _contains_region
+from mdinterface.build.regions import Region, Box, FilledRegion, _contains_region
+from mdinterface.deprecation import MDInterfaceDeprecationWarning
 
 import logging
 
@@ -81,15 +82,31 @@ def _validate_solvent_box_parameters(
                       UserWarning, stacklevel=3)
 
 
+_DEPRECATED_SOLUTE_POS = {
+    "box": "solute_pos='box' is deprecated; use solute_pos='packmol'.",
+    "left": ("solute_pos='left' is deprecated; pass an equivalent Region instead, "
+             "e.g. Box.from_bounds(xmin, ymin, zmin, xmax, ymax, zdim / 2)."),
+    "right": ("solute_pos='right' is deprecated; pass an equivalent Region instead, "
+              "e.g. Box.from_bounds(xmin, ymin, zdim / 2, xmax, ymax, zmax)."),
+}
+
+
+def _warn_deprecated_solute_pos(solute_pos, stacklevel):
+    """Warn about a deprecated solute_pos string, attributed *stacklevel* frames above the caller."""
+    if isinstance(solute_pos, str) and solute_pos in _DEPRECATED_SOLUTE_POS:
+        warnings.warn(_DEPRECATED_SOLUTE_POS[solute_pos], MDInterfaceDeprecationWarning,
+                      stacklevel=stacklevel + 1)
+
+
 # ---------------------------------------------------------------------------
 # Solute placement — internal helpers
 # ---------------------------------------------------------------------------
 
-def _place_sp(sp, volume, coords, radii, zpos=None, max_attempts=100):
+def _place_sp(sp, volume, coords, radii, rng, zpos=None, max_attempts=100):
     """Try to find a non-overlapping random position for one molecule."""
     radius = sp.estimate_specie_radius()
     for _ in range(max_attempts):
-        new_coord = radius + 1 + np.random.rand(3) * (volume - 2 * (radius + 1))
+        new_coord = radius + 1 + rng.random(3) * (volume - 2 * (radius + 1))
         if zpos is not None:
             new_coord[2] = zpos
         if not coords or np.all(
@@ -97,11 +114,13 @@ def _place_sp(sp, volume, coords, radii, zpos=None, max_attempts=100):
             >= np.array(radii) + radius + 1
         ):
             return new_coord
-    logger.warning("Failed to place %s after %d attempts", sp, max_attempts)
-    return None
+    raise ValueError(
+        f"Could not place {sp} without overlap after {max_attempts} attempts; "
+        "lower the conmodel concentration or enlarge the box."
+    )
 
 
-def _place_conmodel(solute, conmodel, volume):
+def _place_conmodel(solute, conmodel, volume, rng):
     """Fixed-coordinate placement from a spatial concentration profile."""
     coords = []
     radii = []
@@ -110,11 +129,10 @@ def _place_conmodel(solute, conmodel, volume):
         z_coords, conc_profile = conmodel[cc]
         z_positions = discretize_concentration(sp, conc_profile, z_coords, volume)
         for zpos in z_positions:
-            new_coord = _place_sp(sp, volume, coords, radii, zpos=zpos)
-            if new_coord is not None:
-                coords.append(new_coord)
-                radii.append(sp.estimate_specie_radius())
-                instructions.append((sp, new_coord, "fixed"))
+            new_coord = _place_sp(sp, volume, coords, radii, rng, zpos=zpos)
+            coords.append(new_coord)
+            radii.append(sp.estimate_specie_radius())
+            instructions.append((sp, new_coord, "fixed"))
     return instructions
 
 
@@ -122,7 +140,7 @@ def _place_conmodel(solute, conmodel, volume):
 # Solute placement — public API
 # ---------------------------------------------------------------------------
 
-def populate_solutes(solute, nsolute, volume, solute_pos=None, conmodel=None):
+def populate_solutes(solute, nsolute, volume, solute_pos=None, conmodel=None, rng=None):
     """
     Build PACKMOL/fixed-coord placement instructions for solute molecules.
 
@@ -147,9 +165,10 @@ def populate_solutes(solute, nsolute, volume, solute_pos=None, conmodel=None):
     conmodel : dict or None
         Spatially varying concentration model; takes precedence over
         *solute_pos* when provided.
+    rng : numpy.random.Generator, optional
+        Generator for the random in-plane positions used with *conmodel*;
+        ``None`` uses fresh entropy.
     """
-    import warnings
-
     volume = np.array(volume)
     # Padded PACKMOL bounding box [xmin, ymin, zmin, xmax, ymax, zmax]
     box = [1.0, 1.0, 1.0, volume[0] - 1.0, volume[1] - 1.0, volume[2] - 1.0]
@@ -157,7 +176,8 @@ def populate_solutes(solute, nsolute, volume, solute_pos=None, conmodel=None):
     # conmodel takes precedence — fixed z-coordinate per molecule
     if conmodel is not None:
         assert len(conmodel) == len(solute), "Need one profile per solute species"
-        return _place_conmodel(solute, conmodel, volume)
+        return _place_conmodel(solute, conmodel, volume,
+                               rng if rng is not None else np.random.default_rng())
 
     # center — fixed at box centre (one fixed instruction per molecule)
     if solute_pos == "center":
@@ -168,33 +188,16 @@ def populate_solutes(solute, nsolute, volume, solute_pos=None, conmodel=None):
             for _ in range(nsolute if isinstance(nsolute, int) else nsolute[cc])
         ]
 
-    # deprecated alias
+    _warn_deprecated_solute_pos(solute_pos, stacklevel=2)
     if solute_pos == "box":
-        warnings.warn(
-            "solute_pos='box' is deprecated; use solute_pos='packmol'.",
-            DeprecationWarning,
-            stacklevel=3,
-        )
         solute_pos = "packmol"
 
     region = None
     if isinstance(solute_pos, Region):
         region = solute_pos
     elif solute_pos == "left":
-        warnings.warn(
-            "solute_pos='left' is deprecated; pass an equivalent Region instead, "
-            "e.g. Box.from_bounds(xmin, ymin, zmin, xmax, ymax, zdim / 2).",
-            DeprecationWarning,
-            stacklevel=3,
-        )
         region = Box.from_bounds(box[0], box[1], box[2], box[3], box[4], volume[2] / 2)
     elif solute_pos == "right":
-        warnings.warn(
-            "solute_pos='right' is deprecated; pass an equivalent Region instead, "
-            "e.g. Box.from_bounds(xmin, ymin, zdim / 2, xmax, ymax, zmax).",
-            DeprecationWarning,
-            stacklevel=3,
-        )
         region = Box.from_bounds(box[0], box[1], volume[2] / 2, box[3], box[4], box[5])
     elif solute_pos not in (None, "packmol"):
         raise ValueError(
@@ -230,30 +233,89 @@ def populate_solutes(solute, nsolute, volume, solute_pos=None, conmodel=None):
 # Solvent-count helpers
 # ---------------------------------------------------------------------------
 
+_MAX_COUNT_DEVIATION = 0.1
+
+
+def _warn_if_far(requested, achieved, message):
+    """Warn when rounding to whole molecules moves *achieved* more than 10% from *requested*."""
+    if requested > 0 and abs(achieved / requested - 1) > _MAX_COUNT_DEVIATION:
+        warnings.warn(f"{message} ({achieved / requested - 1:+.0%} from the request); "
+                      "increase the volume or molecule count, or pass explicit counts.",
+                      UserWarning, stacklevel=3)
+
+
+def _report_density(solvents, counts, density, volume_cm3):
+    masses = [sp.atoms.get_masses().sum() for sp in solvents]
+    achieved = float(np.dot(counts, masses)) / units.mol / volume_cm3
+    names = ", ".join(f"{n} {sp.resname}" for sp, n in zip(solvents, counts))
+    logger.info("  >> density %g g/cm³ -> %s (%.3g g/cm³)", density, names, achieved)
+    _warn_if_far(density, achieved, f"density={density} g/cm³ gives {names}, {achieved:.3g} g/cm³")
+
+
+def _report_ratio(solvents, counts, ratio_arr):
+    wanted = ratio_arr / ratio_arr.sum()
+    got = np.asarray(counts, dtype=float) / sum(counts)
+    logger.info("  >> ratio %s -> %s (fractions %s)", ratio_arr.tolist(), list(counts),
+                " : ".join(f"{f:.3g}" for f in got))
+    for sp, w, g in zip(solvents, wanted, got):
+        _warn_if_far(w, g, f"ratio={ratio_arr.tolist()} gives counts {list(counts)}, "
+                           f"{sp.resname} fraction {g:.3g} instead of {w:.3g}")
+
+
 def _compute_solvent_counts(solvents, density, nsolvent, ratio, volume_cm3):
     """Per-species molecule counts for a solvent mixture given density/nsolvent/ratio."""
     if ratio is not None:
         ratio_arr = np.array(ratio, dtype=float)
         if nsolvent is not None:
-            counts = [max(1, int(r / ratio_arr.sum() * nsolvent)) for r in ratio_arr]
+            # largest-remainder split, so the counts sum to exactly nsolvent
+            exact = ratio_arr / ratio_arr.sum() * nsolvent
+            counts = np.floor(exact).astype(int)
+            for i in np.argsort(counts - exact, kind="stable")[: int(nsolvent) - counts.sum()]:
+                counts[i] += 1
+            counts = counts.tolist()
         else:
             masses = np.array([s.atoms.get_masses().sum() for s in solvents])
             mass_per_unit = float(np.dot(ratio_arr, masses))
             n_units = units.mol * density * volume_cm3 / mass_per_unit
-            counts = [max(1, int(r * n_units)) for r in ratio_arr]
+            counts = [round(r * n_units) for r in ratio_arr]
+        empty = [sp.resname for sp, r, n in zip(solvents, ratio_arr, counts) if r > 0 and n == 0]
+        if empty:
+            raise ValueError(
+                f"ratio={list(ratio)} gives no molecules of {', '.join(empty)} "
+                f"(counts {counts}); increase nsolvent, density or the volume."
+            )
+        _report_ratio(solvents, counts, ratio_arr)
+        if nsolvent is None:
+            _report_density(solvents, counts, density, volume_cm3)
     elif isinstance(nsolvent, (list, tuple)):
         counts = list(nsolvent)
     elif nsolvent is not None:
         counts = [int(nsolvent)]
     else:
         mass = solvents[0].atoms.get_masses().sum()
-        counts = [int(units.mol * density * (1.0 / mass) * volume_cm3)]
+        counts = [round(units.mol * density * (1.0 / mass) * volume_cm3)]
+        _report_density(solvents[:1], counts, density, volume_cm3)
     return counts
 
 
 def _concentration_to_nsolute(concentration, volume_A3):
     """Convert a Molar concentration to a solute molecule count for the given volume (Å³)."""
-    return int(concentration * volume_A3 * units.mol / ((units.m / 10) ** 3))
+    per_molar = volume_A3 * units.mol / ((units.m / 10) ** 3)
+    nsolute = round(concentration * per_molar)
+    if concentration > 0 and nsolute == 0:
+        raise ValueError(
+            f"concentration={concentration} M gives no solute molecules in {volume_A3:.0f} Å³ "
+            f"({concentration * per_molar:.2f} expected); use at least {0.5 / per_molar:.3g} M, "
+            "a larger volume, or nsolute."
+        )
+    if nsolute:
+        achieved = nsolute / per_molar
+        logger.info("  >> concentration %g M -> %d molecules per solute species (%.3g M)",
+                    concentration, nsolute, achieved)
+        _warn_if_far(concentration, achieved,
+                     f"concentration={concentration} M gives {nsolute} molecules per solute "
+                     f"species in {volume_A3:.0f} Å³, {achieved:.3g} M")
+    return nsolute
 
 
 def _validate_regions(regions, bounds, parent=None):
@@ -401,22 +463,41 @@ def _region_instructions(fr, parent_bounds, rng):
     return instructions
 
 
-def _iter_packed_residues(packed):
-    """Yield (resname, positions) for each residue in a PACKMOL-packed ase.Atoms object.
+def _assemble_packed(packed, instructions):
+    """Assign PACKMOL output atoms to the species of the instructions that placed them.
 
-    PACKMOL's ``resnumbers 2`` directive assigns strictly increasing residue
-    numbers across the whole output, so a change in residue number always
-    marks a new molecule instance.
+    PACKMOL writes molecules in the order of its structure blocks, so each
+    instruction's molecules occupy the next consecutive block of atoms.
     """
-    resnames = packed.arrays["residuenames"]
-    resnums = packed.arrays["residuenumbers"]
-    positions = packed.positions
-    n = len(packed)
+    symbols = packed.get_chemical_symbols()
+    templates = {}
+    molecules = []
     start = 0
-    for i in range(1, n + 1):
-        if i == n or resnums[i] != resnums[start]:
-            yield resnames[start], positions[start:i]
-            start = i
+    for instruction in instructions:
+        count = _molecule_count(instruction)
+        if count == 0:
+            continue
+        specie = instruction[0]
+        if id(specie) not in templates:
+            templates[id(specie)] = specie.to_universe()
+        template = templates[id(specie)]
+        expected = specie.atoms.get_chemical_symbols()
+        for _ in range(count):
+            stop = start + len(expected)
+            if symbols[start:stop] != expected:
+                raise RuntimeError(
+                    f"PACKMOL output atoms {start + 1}-{stop} do not match species "
+                    f"{specie.resname!r} from the packing instructions."
+                )
+            molecule = template.copy()
+            molecule.atoms.positions = packed.positions[start:stop]
+            molecules.append(molecule.atoms)
+            start = stop
+    if start != len(packed):
+        raise RuntimeError(
+            f"PACKMOL output has {len(packed)} atoms, but the packing instructions account for {start}."
+        )
+    return molecules
 
 
 # ---------------------------------------------------------------------------
@@ -424,7 +505,7 @@ def _iter_packed_residues(packed):
 # ---------------------------------------------------------------------------
 
 def make_solvent_box(
-    species: List[Any],
+    *,
     solvent: Optional[Any],
     solute: Optional[List[Any]],
     volume: List[float],
@@ -444,8 +525,6 @@ def make_solvent_box(
 
     Parameters
     ----------
-    species : list
-        All registered species (used for topology look-up after PACKMOL).
     solvent : Specie, list of Specie, or None
         Solvent molecule(s). Pass a list for mixed-solvent boxes.
     solute : list of Specie or None
@@ -482,8 +561,9 @@ def make_solvent_box(
         use the remaining volume. Cannot be combined with ``conmodel`` or
         fixed-center solute placement.
     seed : int or None
-        Seed for the RNG used to resolve `center="random"` regions.
-        Pass the same seed to reproduce an identical placement.
+        Seed for every random choice in the box: `center="random"` regions,
+        `conmodel` positions and the PACKMOL seed. The same seed and inputs
+        reproduce identical coordinates; ``None`` gives a different box each call.
 
     Returns
     -------
@@ -518,7 +598,7 @@ def make_solvent_box(
         nsolute = _concentration_to_nsolute(concentration, np.prod(volume) - region_volume_A3)
     if (conmodel is not None) or (nsolute is not None and solute is not None):
         solute_instr = populate_solutes(solute, nsolute, volume, solute_pos=solute_pos,
-                                       conmodel=conmodel)
+                                       conmodel=conmodel, rng=rng)
         if outside_lines:
             solute_instr = [(*instruction, outside_lines) for instruction in solute_instr]
         instructions.extend(solute_instr)
@@ -536,21 +616,12 @@ def make_solvent_box(
     for fr in regions:
         instructions.extend(_region_instructions(fr, (0.0, 0.0, 0.0) + tuple(volume), rng))
 
-    packed = populate_box(volume, instructions, tolerance=tolerance)
+    packed = populate_box(volume, instructions, tolerance=tolerance, rng=rng)
 
     if packed is None:
         return None
 
-    species_dict = {specie.residues.resnames[0]: specie for specie in species}
-
-    alist = []
-    for resname, positions in _iter_packed_residues(packed):
-        if resname in species_dict:
-            nmol = species_dict[resname].copy()
-            nmol.atoms.positions = positions
-            alist.append(nmol.atoms)
-
-    solution = mda.Merge(*alist)
+    solution = mda.Merge(*_assemble_packed(packed, instructions))
     solution.dimensions = volume + [90, 90, 90]
 
     return solution

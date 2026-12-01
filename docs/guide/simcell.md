@@ -21,6 +21,8 @@ simbox = SimCell(xysize=[15, 15], verbose=True)
 
 You can add any type of layer to your system with the following methods. Call them in the order you want them along the stacking axis.
 
+A species name identifies one species definition within a `SimCell`. Copies of the same species can appear in several layers, but adding a different species under a name that is already in use raises `ValueError`. Default names are full chemical formulas, so isomers such as ethanol and dimethyl ether need explicit names, for example `Specie(smiles="CCO", name="ETOH")`.
+
 ### `add_slab(species, nlayers)`
 
 Adds a periodic solid layer by tiling a unit-cell `Specie` in XY. The number of repeats is chosen to cover the requested `xysize`; the actual XY cell is then set by the tiled footprint (an integer multiple of the unit cell). `nlayers` controls how many unit-cell layers are stacked along Z.
@@ -58,7 +60,7 @@ simbox.add_solvent(
     density=1.0,
     solute=[na],
     nsolute=5,
-    solute_pos="right",   # "left", "right", "center", or None (full box)
+    solute_pos=None,      # None (full box), "center", or a Region instance
 )
 ```
 
@@ -152,9 +154,9 @@ simbox.add_solvent(
 
 `Region.fill()` accepts the same content parameters as `add_solvent` itself (`solvent`, `solute`, `nsolute`, `density`, `nsolvent`, `concentration`, `ratio`), minus `zdim`/`xysize` since the region defines its own extent. Content parameters are validated at every nesting level: count lists must match the species lists, mixtures require per-species counts or a mixing ratio, and `nsolute` and `concentration` are mutually exclusive. `conmodel` is not supported inside a region.
 
-Both bulk solvent and bulk solute stay outside the top-level regions. Density and concentration use the remaining bulk volume; nested fills likewise subtract their children's volumes. Explicit molecule counts are unchanged. Combining `regions` with `conmodel` or `solute_pos="center"` raises an error because these fixed placements cannot enforce pocket exclusions; use `Region.fill(solute=..., nsolute=...)` for confined solutes. Sibling regions should not intersect: overlapping bounding boxes produce a warning, and volume accounting assumes disjoint regions.
+Both bulk solvent and bulk solute stay outside the top-level regions. Density and concentration use the remaining bulk volume; nested fills likewise subtract their children's volumes. Both are converted to the nearest whole number of molecules, and a concentration too low to give one molecule raises an error. Explicit molecule counts are unchanged. Combining `regions` with `conmodel` or `solute_pos="center"` raises an error because these fixed placements cannot enforce pocket exclusions; use `Region.fill(solute=..., nsolute=...)` for confined solutes. Sibling regions should not intersect: overlapping bounding boxes produce a warning, and volume accounting assumes disjoint regions.
 
-Every nested region must fit inside its parent's actual shape, not just its bounding box. A region's `center` can be `"random"` to choose a placement inside its parent while avoiding sibling bounding boxes. Pass `seed` to `add_solvent` to reproduce the region placement; it does not seed PACKMOL's molecular coordinates:
+Every nested region must fit inside its parent's actual shape, not just its bounding box. A region's `center` can be `"random"` to choose a placement inside its parent while avoiding sibling bounding boxes. Pass `seed` to `add_solvent` to reproduce the layer: it drives the random region placement, `conmodel` positions and PACKMOL, so the same seed and inputs give identical coordinates. Two identical layers given the same seed are therefore exact copies:
 
 ```python
 simbox.add_solvent(
@@ -179,7 +181,7 @@ simbox.add_solvent(
 | `nsolute` | Molecule count per solute species |
 | `solute_pos` | Placement region: `None`, `"center"`, or a `Region` instance. `"left"`/`"right"` strings are deprecated - pass an equivalent `Box` instead (e.g. `Box.from_bounds(...)`) |
 | `regions` | List of `FilledRegion` (from `SomeRegion(...).fill(...)`) for spatially heterogeneous sub-regions within the layer |
-| `seed` | RNG seed for resolving `center="random"` regions, for reproducible placement |
+| `seed` | RNG seed for the whole layer (random regions, `conmodel` positions and PACKMOL), for reproducible coordinates |
 | `dilate` | Expand the PACKMOL box by this fraction to help convergence |
 | `packmol_tolerance` | PACKMOL distance tolerance in Angstroms (default 2.0) |
 
@@ -203,7 +205,7 @@ simbox.build(padding=0.5, center=False, stack_axis="z")
 | `center` | Default `False`. If `True`, translate the first layer to the box midpoint using its allocated thickness, then wrap individual atoms into the box. |
 | `layered` | Keep per-layer residue numbering instead of merging |
 | `match_cell` | `True` (default): stretch all slabs to the largest XY cell, ensuring a consistent solid/liquid interface. `False`: each slab keeps its natural tiled XY. A `Specie`: lock XY to that species' cell and stretch everything else to match — useful when a pre-relaxed slab or polymer defines the cell. |
-| `hijack` | Replace positions and cell with a prebuilt `ase.Atoms` object |
+| `hijack` | Replace positions and cell with a prebuilt `ase.Atoms` object holding the same atoms in the same order; a different atom count raises `ValueError` and differing elements warn |
 | `stack_axis` | Stacking direction: `"z"` (default), `"x"`, or `"y"` |
 
 Starting in 2.0.0, `center=True` places the first layer at the box midpoint. In 1.5.4 it placed that layer across the periodic boundary. For a 100 Å box whose first layer is 20 Å thick, the layer now occupies 40-60 Å instead of 90-100 Å and 0-10 Å. Update coordinate-based selections, restraints, and analysis bins accordingly. `center=False` is unchanged. Centering does not guarantee that the periodic seam falls in vacuum, and atom-wise wrapping can split other molecules across the boundary. `stack_axis` moves the centering behavior to the selected axis; `hijack` overrides the centered coordinates.
@@ -242,6 +244,8 @@ atoms = simbox.to_ase()
 # MDAnalysis Universe
 universe = simbox.universe
 ```
+
+LAMMPS data files label each section with a style comment that describes its parameter format: `Atoms # full` or `Atoms # atomic`, `Pair Coeffs # lj/cut` (epsilon and sigma), `harmonic` bonds and angles, `opls` or five-term `multi/harmonic` dihedrals, and `cvff` impropers. LAMMPS warns when these differ from the styles defined in the input script. The comments do not choose cutoffs, Coulomb treatment or mixing. `atomic` exports contain masses, pair coefficients and positions only, without charges or bonded topology.
 
 ### GROMACS output *(experimental)*
 

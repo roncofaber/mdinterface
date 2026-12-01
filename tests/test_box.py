@@ -56,9 +56,10 @@ class TestPopulateBoxRegion:
         assert packed is not None
         assert len(packed) == 3
 
-    def test_unknown_instruction_type_raises(self, na):
-        with pytest.raises(ValueError, match="Wrong instructions"):
-            populate_box([20.0, 20.0, 20.0], [(na, 1, "diagonal")])
+    @pytest.mark.parametrize("instruction", ["diagonal", "zfixed"])
+    def test_unknown_instruction_type_raises(self, na, instruction):
+        with pytest.raises(ValueError, match=f"Unknown packing instruction type '{instruction}'"):
+            populate_box([20.0, 20.0, 20.0], [(na, [0.5, 0.5, 0.5], instruction)])
 
 
 class TestPopulateBoxFailures:

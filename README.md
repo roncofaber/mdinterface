@@ -16,7 +16,7 @@
 - **PACKMOL integration**: handles molecular packing automatically; tolerance and dilation are tunable per layer.
 - **Configurable stacking axis**: build along Z (default) and permute to X or Y at the end.
 - **Polymer builder**: generate chains of arbitrary length from a monomer `Specie`.
-- **AIMD with FAIRChem**: run ML-potential dynamics via FAIRChem (optional).
+- **Relaxation and MD with any ASE calculator**: relax a `Specie` or run Langevin dynamics, e.g. with FAIRChem UMA (optional).
 - **RESP charges**: estimate partial charges with PySCF / gpu4pyscf (optional).
 - **Force-field database**: pre-defined parameters for common metals, noble gases, water models, and ions; or generate OPLS-AA parameters on the fly with LigParGen.
 - **LAMMPS output**: writes data files and force-field coefficient blocks ready to run.
@@ -24,7 +24,7 @@
 
 ## Requirements
 
-Mandatory dependencies are declared in [pyproject.toml](pyproject.toml). `pip install mdinterface` installs them automatically, including RDKit and the upstream PACKMOL package and executable; [requirements.txt](requirements.txt) is a convenience list of the same core dependencies.
+Mandatory dependencies are declared in [pyproject.toml](pyproject.toml). `pip install mdinterface` installs them automatically, including RDKit and the upstream PACKMOL package and executable.
 
 ### Optional packages
 
@@ -67,7 +67,7 @@ The container recipe does not distribute BOSS. Each licensed user builds a priva
 
 #### Full parameterization development environment
 
-The reproducible development environment combines mdinterface, LigParGen, Open Babel, AmberTools, and the CPU-only OpenFF stack. It uses Python 3.12 and NumPy 1.x to satisfy the current AmberTools dependency stack; the core package still supports Python 3.10-3.14.
+The reproducible development environment combines mdinterface, LigParGen, Open Babel, AmberTools, and the CPU-only OpenFF stack. It uses Python 3.12 and NumPy 1.x to satisfy the current AmberTools dependency stack; the core package still supports Python 3.11-3.14.
 
 ```bash
 mamba env create -f environment-full.yml
@@ -80,7 +80,9 @@ OpenFF-to-mdinterface parameter import has been validated on Python 3.14, but Op
 
 Install the `resp` extra for PySCF and PyMBXAS. RESP fitting currently also requires the platform-specific [gpu4pyscf](https://github.com/pyscf/gpu4pyscf), which is not installed by the extra.
 
-#### AIMD with FAIRChem
+#### FAIRChem UMA for relaxation and MD
+
+`Specie.relax_structure()` and `Specie.run_aimd()` work with any ASE calculator. For the FAIRChem UMA example in the documentation:
 
 ```bash
 pip install fairchem-core
@@ -88,7 +90,7 @@ pip install fairchem-core
 
 ## Installation
 
-- **Python** 3.10-3.14
+- **Python** 3.11-3.14
 
 ```bash
 # Stable release
@@ -104,7 +106,7 @@ Optional extras:
 
 ```bash
 pip install mdinterface[resp]   # RESP charge analysis
-pip install mdinterface[aimd]   # FAIRChem AIMD
+pip install mdinterface[aimd]   # FAIRChem for UMA relaxation and MD
 pip install mdinterface[all]    # everything
 ```
 

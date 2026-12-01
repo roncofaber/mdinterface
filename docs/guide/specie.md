@@ -57,6 +57,30 @@ energy = ethanol.generate_conformer(seed=42, minimize=True)
 
 `generate_conformer()` embeds a new ETKDGv3 conformer; `minimize_geometry()` applies MMFF94 to existing coordinates. Both preserve chemistry, atom maps and simulation parameters and leave coordinates unchanged on failure. Periodic, disconnected or constrained structures are rejected. MMFF94 energies are in kcal/mol and are not OPLS-AA simulation energies. See the [polymer workflow](polymer.md) for junction parameterization and charge auditing.
 
+## Relaxation and MD with an ASE calculator
+
+`relax_structure()` relaxes the geometry with an ASE optimizer (`FIRE`, `BFGS` or `LBFGS`) and any ASE calculator, passed as `calc` or attached with `Specie(calc=...)`. It works on a copy and returns the relaxed `ase.Atoms`; the Specie takes the new coordinates unless `update_positions=False`. The stored total charge is written to `atoms.info["charge"]`, and an optional `spin` multiplicity to `atoms.info["spin"]`, for calculators that read them. A relaxation that does not reach `fmax` within `steps` emits a warning.
+
+For example, with the FAIRChem UMA model on the OMol task (`pip install fairchem-core`; downloading the UMA weights requires an approved Hugging Face account):
+
+```python
+from fairchem.core import FAIRChemCalculator, pretrained_mlip
+
+predictor = pretrained_mlip.get_predict_unit("uma-s-1p1", device="cuda")  # or device="cpu"
+calc = FAIRChemCalculator(predictor, task_name="omol")
+
+ethanol = Specie(smiles="CCO", name="ETOH", seed=42)
+relaxed = ethanol.relax_structure(calc=calc, spin=1, fmax=0.02)
+```
+
+UMA OMol reads `charge` and `spin` from `atoms.info`, where `spin` is the spin multiplicity: 1 for a closed-shell singlet, 2 for a doublet. Without `spin`, FAIRChem assumes a singlet and logs a warning.
+
+`run_aimd()` runs Langevin molecular dynamics with the same calculator, `charge` and `spin` handling, starting from Maxwell-Boltzmann velocities. It also works on a copy, returns the final `ase.Atoms` and updates the Specie unless `update_positions=False`. `timestep` (fs), `temperature_K`, `friction` (1/fs, default 0.01) and `steps` set the run, and `seed` makes the velocities and thermostat noise reproducible:
+
+```python
+final = ethanol.run_aimd(calc=calc, spin=1, temperature_K=300, steps=2000, seed=1)
+```
+
 ## Charge estimation
 
 `estimate_charges(method="ligpargen")`, `estimate_charges(method="obabel")`, `estimate_charges(method="resp")`, and `estimate_OPLSAA_parameters()` use the species' stored total charge. An explicit conflicting `charge` raises an error. Set `tot_charge` when constructing a coordinate-only species; SMILES-backed species derive it from the chemical graph. Open Babel receives RDKit-backed chemistry through MOL data, and RESP receives the total charge explicitly when constructing its electronic structure calculation.

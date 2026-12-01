@@ -6,10 +6,8 @@ Noble gas parameters for classical MD simulations.
 @author: roncofaber
 """
 
-import numpy as np
 
 from mdinterface.core.specie import Specie
-from mdinterface.core.topology import Atom, Bond, Angle, Dihedral, Improper
 
 import ase
 

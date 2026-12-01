@@ -40,13 +40,6 @@ def test_verify_wheel_requires_default_config(tmp_path):
         verify_wheel(path)
 
 
-def test_verify_sdist_rejects_local_planning_files(tmp_path):
-    path = tmp_path / "package.tar.gz"
-    write_sdist(path, ["package/docs/superpowers/plans/private.md"])
-    with pytest.raises(ValueError, match="local planning files"):
-        verify_sdist(path)
-
-
 def test_verify_wheel_rejects_removed_module(tmp_path):
     path = tmp_path / "package.whl"
     write_wheel(path, ["mdinterface/config.ini", "mdinterface/simulationbox.py"])

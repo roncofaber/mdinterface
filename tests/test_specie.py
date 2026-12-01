@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Tests for mdinterface.core.specie.Specie."""
 
+import logging
+
 import numpy as np
 import pytest
 import ase
 
 from mdinterface.core.specie import Specie
-from mdinterface.core.topology import Bond, Angle, Atom
+from mdinterface.core.topology import Bond, Angle
 
 
 @pytest.fixture
@@ -49,16 +51,15 @@ class TestSpecieProperties:
 
     def test_resname_default_from_formula(self, water_atoms):
         s = Specie(water_atoms)
-        assert isinstance(s.resname, str)
-        assert len(s.resname) <= 4
+        assert s.resname == water_atoms.get_chemical_formula()
 
     def test_resname_custom(self, water_atoms):
         s = Specie(water_atoms, name="WAT")
         assert s.resname == "WAT"
 
-    def test_resname_truncated_to_4(self, water_atoms):
+    def test_long_resname_preserved(self, water_atoms):
         s = Specie(water_atoms, name="TOOLONG")
-        assert s.resname == "TOOL"
+        assert s.resname == "TOOLONG"
 
     def test_charges_set(self, water_atoms):
         charges = [-0.83, 0.415, 0.415]
@@ -136,3 +137,188 @@ class TestMutableDefaultRegression:
     def test_add_to_topology_with_none_defaults(self, simple_specie):
         # Should not raise — None defaults must be replaced with [] inside method
         simple_specie._add_to_topology()
+
+
+def _water_data(tmp_path, **kwargs):
+    from mdinterface import SimCell
+    from mdinterface.database import Water
+
+    water = Water()
+    box = SimCell([20, 20])
+    box._all_species = [water]
+    box._universe = water.to_universe()
+    box._universe.dimensions = [20, 20, 20, 90, 90, 90]
+    path = tmp_path / "water.data"
+    box.write_lammps(str(path), **kwargs)
+    return path, path.read_text()
+
+
+BUTANE_DATA = """LAMMPS data file
+
+4 atoms
+1 atom types
+3 bonds
+1 bond types
+2 angles
+1 angle types
+1 dihedrals
+1 dihedral types
+
+0 20 xlo xhi
+0 20 ylo yhi
+0 20 zlo zhi
+
+Masses
+
+1 12.011
+
+Pair Coeffs
+
+1 0.066 3.5
+
+Bond Coeffs
+
+1 268.0 1.529
+
+Angle Coeffs
+
+1 58.35 112.7
+
+Dihedral Coeffs
+
+1 1.3 -0.05 0.2 0.0
+
+Atoms
+
+1 1 1 0.0 1.0 1.0 1.0
+2 1 1 0.0 2.5 1.0 1.0
+3 1 1 0.0 3.0 2.4 1.0
+4 1 1 0.0 4.5 2.4 1.0
+
+Bonds
+
+1 1 1 2
+2 1 2 3
+3 1 3 4
+
+Angles
+
+1 1 1 2 3
+2 1 2 3 4
+
+Dihedrals
+
+1 1 1 2 3 4
+"""
+
+
+@pytest.mark.parametrize("old, new, match", [
+    ("Dihedral Coeffs\n", "Dihedral Coeffs # harmonic\n", "dihedral coeffs style 'harmonic'"),
+    ("1 58.35 112.7\n", "1 58.35 112.7 10.0 2.5\n", "angle coeffs row has 4 values"),
+    ("1 1.3 -0.05 0.2 0.0\n", "1 1 1.3 3 0\n", "single-term Fourier layout"),
+    ("Dihedrals\n", "CMAP\n\n1 1 1 2 3 4 1\n\nDihedrals\n", "Unsupported LAMMPS data section 'CMAP'"),
+])
+def test_lammps_data_rejects_unsupported_content(tmp_path, old, new, match):
+    path = tmp_path / "butane.data"
+    path.write_text(BUTANE_DATA)
+    assert len(Specie(lammps_data=path).dihedrals[0]) == 1
+    path.write_text(BUTANE_DATA.replace(old, new))
+    with pytest.raises(ValueError, match=match):
+        Specie(lammps_data=path)
+
+
+def test_lammps_data_without_pair_coeffs_loads_unset(tmp_path, caplog, monkeypatch):
+    monkeypatch.setattr(logging.getLogger("mdinterface"), "propagate", True)
+    path, text = _water_data(tmp_path)
+    head, rest = text.split("Pair Coeffs", 1)
+    path.write_text(head + rest[rest.index("Bond Coeffs"):])
+    with caplog.at_level(logging.WARNING, logger="mdinterface"):
+        water = Specie(lammps_data=path)
+    assert all(atom.eps is None and atom.sig is None for atom in water._stype)
+    assert any("no pair coeffs" in record.message for record in caplog.records)
+
+
+def test_atomic_lammps_export_has_no_topology_and_reads_back(tmp_path):
+    path, text = _water_data(tmp_path, atom_style="atomic")
+    assert "Bonds" not in text and "Bond Coeffs" not in text
+    assert Specie(lammps_data=path).atoms.get_chemical_symbols() == ["O", "H", "H"]
+
+
+def test_lammps_export_declares_styles_and_reads_back(tmp_path):
+    from mdinterface import SimCell
+    from mdinterface.database import Graphene
+
+    box = SimCell([10, 10])
+    box.add_slab(Graphene())
+    box.build()
+    path = tmp_path / "graphene.data"
+    box.write_lammps(str(path))
+    headers = {line.strip() for line in path.read_text().splitlines() if line[:1].isalpha()}
+    assert {"Atoms # full", "Pair Coeffs # lj/cut", "Bond Coeffs # harmonic",
+            "Angle Coeffs # harmonic", "Dihedral Coeffs # multi/harmonic"} <= headers
+    assert len(Specie(lammps_data=path).dihedrals[0]) == len(box.universe.dihedrals)
+    with pytest.raises(ValueError, match="atom_style"):
+        box.write_lammps(str(tmp_path / "bad.data"), atom_style="molecular")
+
+
+@pytest.mark.integration
+def test_lammps_write_data_round_trip(tmp_path):
+    import shutil
+    import subprocess
+    from mdinterface import SimCell
+    from mdinterface.database import Water, Ion
+
+    lmp = shutil.which("lmp")
+    if not lmp:
+        pytest.skip("LAMMPS is not installed")
+    cell = SimCell([20, 20])
+    cell.add_solvent(Water(), nsolvent=30, solute=[Ion("Na"), Ion("Cl")], nsolute=[2, 2], zdim=15)
+    cell.build()
+    cell.write_lammps(str(tmp_path / "system.data"))
+    (tmp_path / "run.in").write_text(
+        "units real\natom_style full\natom_modify map array sort 1 1.0\n"
+        "pair_style lj/cut/coul/cut 8\nbond_style harmonic\nangle_style harmonic\n"
+        "read_data system.data\nvelocity all create 300 1\nfix 1 all nve\ntimestep 0.1\n"
+        "run 10\nwrite_data written.data\nlabelmap atom 1 T1\nwrite_data labels.data\n"
+        "pair_modify mix arithmetic\nwrite_data pairij.data pair ij\n")
+    subprocess.run([lmp, "-in", "run.in", "-log", "none"], cwd=tmp_path, check=True, capture_output=True)
+    written = (tmp_path / "written.data").read_text()
+    ids = [int(line.split()[0]) for line in written.split("Atoms # full\n\n")[1].split("\n\n")[0].splitlines()]
+    assert ids != sorted(ids)
+    expected = Specie(lammps_data=tmp_path / "system.data")._definition_key()
+    for name in ("written.data", "labels.data", "pairij.data"):
+        assert Specie(lammps_data=tmp_path / name)._definition_key() == expected
+
+
+def test_run_aimd_updates_specie_and_is_reproducible():
+    from ase.calculators.emt import EMT
+
+    def run(seed):
+        specie = Specie(ase.Atoms("Cu3", positions=[[0, 0, 0], [2.5, 0, 0], [0, 2.5, 0]]))
+        final = specie.run_aimd(calc=EMT(), steps=5, seed=seed)
+        np.testing.assert_allclose(specie.atoms.get_all_distances(), final.get_all_distances())
+        return final.positions
+
+    with pytest.raises(ValueError, match="needs an ASE calculator"):
+        Specie(ase.Atoms("Cu3", positions=[[0, 0, 0], [2.5, 0, 0], [0, 2.5, 0]])).run_aimd()
+    np.testing.assert_array_equal(run(4), run(4))
+
+
+def test_relax_structure_uses_a_copy_and_any_ase_calculator():
+    from ase.calculators.emt import EMT
+
+    specie = Specie(ase.Atoms("Cu3", positions=[[0, 0, 0], [2.0, 0, 0], [0, 2.0, 0]]))
+    with pytest.raises(ValueError, match="needs an ASE calculator"):
+        specie.relax_structure()
+
+    start = specie.atoms.positions.copy()
+    relaxed = specie.relax_structure(calc=EMT(), update_positions=False, spin=1)
+
+    np.testing.assert_array_equal(specie.atoms.positions, start)
+    assert not np.allclose(relaxed.positions, start)
+    assert relaxed.info["charge"] == 0 and relaxed.info["spin"] == 1
+    assert "spin" not in specie.atoms.info
+
+    with pytest.warns(UserWarning, match="did not converge"):
+        specie.relax_structure(calc=EMT(), steps=1)
+    assert not np.allclose(specie.atoms.positions, start)

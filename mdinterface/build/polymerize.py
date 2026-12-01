@@ -15,10 +15,7 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 # ase stuff
-import ase
-import ase.build
 from ase.data import atomic_numbers, covalent_radii
-from ase.calculators import lj
 from rdkit import Chem
 from mdinterface.core.chemistry import perceive_molecule, store_molecule, stored_molecule
 

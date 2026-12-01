@@ -52,7 +52,7 @@ def test_load_config_reads_user_file(tmp_path, monkeypatch):
     config_dir = tmp_path / "mdinterface"
     config_dir.mkdir()
     (config_dir / "config.ini").write_text("[settings]\nBOSSdir = configured-boss\n")
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr("mdinterface.config.user_config_dir", lambda appname: str(config_dir))
     monkeypatch.delenv("BOSSdir", raising=False)
     monkeypatch.delenv("MDINT_CONFIG_DIR", raising=False)
 
@@ -67,7 +67,7 @@ def test_load_config_preserves_environment_values(tmp_path, monkeypatch):
     config_dir = tmp_path / "mdinterface"
     config_dir.mkdir()
     (config_dir / "config.ini").write_text("[settings]\nBOSSdir = configured-boss\n")
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr("mdinterface.config.user_config_dir", lambda appname: str(config_dir))
     monkeypatch.setenv("BOSSdir", "environment-boss")
 
     load_config()

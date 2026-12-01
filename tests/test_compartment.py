@@ -24,7 +24,7 @@ class TestVacuumCompartment:
 
     def test_build_returns_none(self):
         vac = VacuumCompartment(zdim=5.0)
-        assert vac.build(20.0, 20.0, []) is None
+        assert vac.build(20.0, 20.0) is None
 
 
 class TestSlabCompartment:
@@ -44,7 +44,7 @@ class TestSlabCompartment:
     def test_build_returns_none_before_slab_is_tiled(self, water):
         """_slab is only populated by SimCell._fit_slabs (Task 3); before that, build() is a no-op."""
         slab = SlabCompartment(species=water, nlayers=1)
-        assert slab.build(20.0, 20.0, []) is None
+        assert slab.build(20.0, 20.0) is None
 
     def test_native_xy_defaults_to_none(self, water):
         slab = SlabCompartment(species=water, nlayers=1)
@@ -60,7 +60,7 @@ class TestSolventCompartmentBuild:
             nsolvent=None, concentration=None, conmodel=None, solute_pos=None,
             dilate=1.0, packmol_tolerance=2.0, ratio=None,
         )
-        universe = solv.build(15.0, 15.0, [water.to_universe()])
+        universe = solv.build(15.0, 15.0)
         assert universe is not None
         assert {res.resname for res in universe.residues} == {water.resname}
 
@@ -71,7 +71,7 @@ class TestSolventCompartmentBuild:
             nsolvent=None, concentration=None, conmodel=None, solute_pos=None,
             dilate=2.0, packmol_tolerance=2.0, ratio=None,
         )
-        universe = solv.build(15.0, 15.0, [water.to_universe()])
+        universe = solv.build(15.0, 15.0)
         assert universe is not None
         # dilated pack targets zdim * dilate = 40.0 Å, not the requested 20.0 Å
         assert universe.dimensions[2] == pytest.approx(40.0, abs=0.5)

@@ -6,16 +6,17 @@ Initially developed to construct electrolyte/electrode interfaces, it is also we
 
 """
 
-__version__ = '2.0.1'
-__date__ = '28 Sep. 2026'
+__version__ = '2.1.0'
+__date__ = '01 Dec. 2026'
 __author__ = 'Fabrice Roncoroni'
-__all__ = ['SimCell', "Specie", "Polymer", "PackmolError", "LigParGenError"]
+__all__ = ['SimCell', "Specie", "Polymer", "PackmolError", "LigParGenError", "MDInterfaceDeprecationWarning"]
 
 from .core.specie import Specie
 from .core.polymer import Polymer
 from .build.box import PackmolError
 from .externals import LigParGenError
 from .build.builder import SimCell
+from .deprecation import MDInterfaceDeprecationWarning
 from .utils.logger import set_verbosity
 
 

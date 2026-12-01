@@ -9,9 +9,10 @@ and layer stacking (``add_component``).  Solvent-specific logic lives in
 """
 
 from typing import List, Optional, Union, Tuple, Any
-from mdinterface.io.packmol import header, box_place, fix_place, structure_place
+from mdinterface.io.packmol import header, fix_place, structure_place
 
 import logging
+import numbers
 import os
 import shutil
 import tempfile
@@ -45,16 +46,30 @@ def _indent_constraints(lines):
 
 
 def _write_packmol_template(specie, path):
-    """Write a Specie's positions/resname to a PDB template for a PACKMOL structure block."""
+    """Write a Specie's positions to a PDB template for a PACKMOL structure block."""
     atoms = specie.atoms.copy()
-    atoms.set_array("residuenames", np.array([specie.resname] * len(atoms), dtype=object))
+    # Packed molecules are matched to species by order, so the PDB residue name is only a placeholder.
+    atoms.set_array("residuenames", np.array(["MOL"] * len(atoms), dtype=object))
     ase.io.write(path, atoms, format="proteindatabank")
+
+
+def _molecule_count(instruction):
+    """Return how many molecules a packing instruction places."""
+    count, kind = instruction[1], instruction[2]
+    if kind not in ("box", "region", "fixed"):
+        raise ValueError(f"Unknown packing instruction type {kind!r}; expected 'box', 'region' or 'fixed'.")
+    if kind == "fixed":
+        return 1
+    if isinstance(count, bool) or not isinstance(count, numbers.Integral) or count < 0:
+        raise ValueError(f"Molecule count must be a non-negative integer, got {count!r}.")
+    return int(count)
 
 
 def populate_box(
     volume: List[float],
     instructions: List[Tuple[Any, Union[int, List[float]], str]],
-    tolerance: float = 2.0
+    tolerance: float = 2.0,
+    rng: Optional[np.random.Generator] = None,
 ) -> Optional[Atoms]:
     """
     Run PACKMOL to pack molecules into a box and return the result as an ASE Atoms object.
@@ -71,10 +86,8 @@ def populate_box(
       a Region object's interior (using its ``packmol_line("inside")`` method).
     - ``(specie, count, "region", region_obj, extra_constraints)`` -- as above, plus
       additional raw PACKMOL constraint lines (e.g. to exclude a nested sub-region).
-    - ``(specie, coords, "fixed")`` -- place a single molecule at fixed
-      fractional coordinates *coords*.
-    - ``(specie, coords, "zfixed")`` -- place a single molecule at fixed
-      fractional XY coordinates with Z placement in a thin bin near the center of mass.
+    - ``(specie, coords, "fixed")`` -- place a single molecule with its center
+      fixed at Cartesian coordinates *coords* in Angstroms.
 
     Parameters
     ----------
@@ -85,6 +98,9 @@ def populate_box(
         immediately without calling PACKMOL.
     tolerance : float, default 2.0
         Minimum intermolecular distance in Angstroms passed to PACKMOL.
+    rng : numpy.random.Generator, optional
+        Generator that draws the PACKMOL seed. A generator with a fixed seed
+        reproduces the packed coordinates; ``None`` uses fresh entropy.
 
     Returns
     -------
@@ -116,6 +132,8 @@ def populate_box(
         raise TypeError("volume dimensions must be numeric.") from exc
     if not np.all(np.isfinite(volume)) or np.any(volume <= 0):
         raise ValueError(f"volume dimensions must be finite and positive, got {volume.tolist()}.")
+    for instruction in instructions:
+        _molecule_count(instruction)
 
     # generate box boundaries with 1 AA padding
     box = np.concatenate(([1,1,1], volume-1)).tolist()
@@ -128,7 +146,9 @@ def populate_box(
 
     try:
         with open(input_file, "w") as fout:
-            fout.write(header.format(tolerance, output_file, np.random.randint(100000)))
+            if rng is None:
+                rng = np.random.default_rng()
+            fout.write(header.format(tolerance, output_file, rng.integers(100000)))
 
             for cc, instruction in enumerate(instructions):
 
@@ -138,9 +158,8 @@ def populate_box(
                 typ = instruction[2]
                 custom_bounds = instruction[3] if len(instruction) > 3 else None
 
-                if isinstance(rep, int):
-                    if not rep:
-                        continue
+                if _molecule_count(instruction) == 0:
+                    continue
 
                 if typ == "box":  # normal add, optionally with extra "outside" constraints
                     bounds = custom_bounds if custom_bounds is not None else box
@@ -159,18 +178,8 @@ def populate_box(
                         lines.extend(extra_constraints)
                     fout.write(structure_place.format(cc, rep, _indent_constraints(lines)))
 
-                elif typ == "fixed":  # coordinate -> fixed point
+                else:  # "fixed": molecule center at a fixed point
                     fout.write(fix_place.format(cc, *rep))
-
-                elif typ == "zfixed":  # small bin to use in CM
-                    tbox = box.copy()
-                    tbox[2] = tbox[2] - mol.estimate_specie_radius()
-                    tbox[5] = tbox[5] + mol.estimate_specie_radius()
-                    lines = ["inside box " + " ".join(map(str, tbox))]
-                    fout.write(structure_place.format(cc, 1, _indent_constraints(lines)))
-
-                else:
-                    raise ValueError("Wrong instructions")
 
                 _write_packmol_template(mol, os.path.join(tmpdir, "mol_{}.pdb".format(cc)))
 

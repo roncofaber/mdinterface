@@ -351,6 +351,42 @@ class TestSlabSuffixes:
 # Logging
 # ---------------------------------------------------------------------------
 
+class TestDeprecatedSolutePosition:
+
+    def test_add_solvent_warns_at_call_site(self, builder, water, na):
+        from mdinterface import MDInterfaceDeprecationWarning
+
+        with pytest.warns(MDInterfaceDeprecationWarning, match="solute_pos='left'") as record:
+            builder.add_solvent(water, zdim=20, nsolvent=5, solute=[na], nsolute=1, solute_pos="left")
+        assert record[0].filename == __file__
+
+
+class TestSpeciesNames:
+
+    def test_different_species_with_same_name_rejected(self, builder):
+        from mdinterface import Specie
+
+        builder.add_solvent(Specie(smiles="CCO", name="MOL"), nsolvent=2, zdim=20)
+        with pytest.raises(ValueError, match="already used by a different species"):
+            builder.add_solvent(Specie(smiles="COC", name="MOL"), nsolvent=2, zdim=20)
+        assert len(builder._layers) == 1
+
+    @pytest.mark.integration
+    def test_packed_molecules_keep_their_species_topology(self, builder):
+        from mdinterface import Specie
+
+        butanol = Specie(smiles="CCCCO", name="BUTANOL")
+        butanone = Specie(smiles="CCC(=O)C", name="BUTANONE")
+        builder.add_solvent([butanol, butanone], nsolvent=[3, 3], zdim=20)
+        builder.build()
+        expected = {"BUTANOL": list(butanol.get_atom_types()),
+                    "BUTANONE": list(butanone.get_atom_types())}
+        residues = builder.universe.residues
+        assert sorted(residues.resnames) == ["BUTANOL"] * 3 + ["BUTANONE"] * 3
+        for residue in residues:
+            assert list(residue.atoms.types) == expected[residue.resname]
+
+
 class TestLogging:
 
     def test_add_slab_logs_debug(self, water, caplog):
@@ -445,3 +481,34 @@ def test_center_places_first_slab_at_box_midpoint(axis, index, center):
     length = box.universe.dimensions[index]
     expected = length / 2 if center else (length - 30) / 2
     assert (positions.min() + positions.max()) / 2 == pytest.approx(expected)
+
+
+def test_hijack_checks_atom_count_and_elements():
+    import ase
+    from mdinterface.database import Graphene
+
+    box = SimCell(xysize=[10, 10], verbose=False)
+    box.add_slab(Graphene())
+    box.build()
+    u = box.universe
+    hijack = ase.Atoms(u.atoms.elements, positions=u.atoms.positions + 0.1, cell=u.dimensions, pbc=True)
+    with pytest.raises(ValueError, match="hijack has 49 atoms but the built system has 50"):
+        box.build(hijack=hijack[:-1])
+    hijack[3].symbol = "O"
+    with pytest.warns(UserWarning, match="differ from the built system at 1 of 50 atoms .first: atom 3 is O"):
+        box.build(hijack=hijack)
+    np.testing.assert_allclose(box.universe.atoms.positions, hijack.positions, atol=1e-5)
+
+
+@pytest.mark.integration
+def test_rebuild_uses_requested_xysize():
+    from mdinterface.database import Metal111
+
+    box = SimCell(xysize=[15, 15], verbose=False)
+    box.add_slab(Metal111("Au"), nlayers=3)
+    box.add_solvent(Water(), nsolvent=20, zdim=12)
+    box.build(stack_axis="y")
+    dimensions, n_atoms = box.universe.dimensions.copy(), len(box.universe.atoms)
+    box.build(stack_axis="y")
+    np.testing.assert_allclose(box.universe.dimensions, dimensions)
+    assert len(box.universe.atoms) == n_atoms

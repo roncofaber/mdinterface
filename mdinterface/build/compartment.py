@@ -10,6 +10,7 @@ dispatches on the concrete subclass instead of a `layer["type"]` string.
 """
 
 import logging
+import warnings
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, List, Optional
@@ -18,6 +19,7 @@ import MDAnalysis as mda
 
 from mdinterface.build.regions import FilledRegion
 from mdinterface.build.solvent import make_solvent_box
+from mdinterface.deprecation import MDInterfaceDeprecationWarning
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +28,7 @@ class Compartment(ABC):
     """One layer of a SimCell."""
 
     @abstractmethod
-    def build(self, xsize: float, ysize: float, all_sp_univs: list,
+    def build(self, xsize: float, ysize: float,
               layered: bool = False, do_match: bool = True) -> Optional[mda.Universe]:
         """Return this layer's assembled Universe, or None."""
         raise NotImplementedError
@@ -41,7 +43,7 @@ class SlabCompartment(Compartment):
     _slab: Any = field(default=None, repr=False, compare=False)
     _native_xy: Optional[tuple] = field(default=None, repr=False, compare=False)
 
-    def build(self, xsize, ysize, all_sp_univs, layered=False, do_match=True):
+    def build(self, xsize, ysize, layered=False, do_match=True):
         if self._slab is None:
             return None
         return self._slab.to_universe(
@@ -54,7 +56,7 @@ class VacuumCompartment(Compartment):
     """An empty vacuum gap; never packed via PACKMOL."""
     zdim: float = 0.0
 
-    def build(self, xsize, ysize, all_sp_univs, layered=False, do_match=True):
+    def build(self, xsize, ysize, layered=False, do_match=True):
         return None
 
 
@@ -76,7 +78,7 @@ class SolventCompartment(Compartment):
     regions: List[FilledRegion] = field(default_factory=list)
     seed: Optional[int] = None
 
-    def build(self, xsize, ysize, all_sp_univs, layered=False, do_match=True):
+    def build(self, xsize, ysize, layered=False, do_match=True):
         eff_zdim = self.zdim * self.dilate
         eff_rho = self.density / self.dilate if self.density is not None else None
 
@@ -88,19 +90,21 @@ class SolventCompartment(Compartment):
                 self.zdim,
             )
 
-        return make_solvent_box(
-            species=all_sp_univs,
-            solvent=self.solvent or None,
-            solute=self.solute or None,
-            volume=[xsize, ysize, eff_zdim],
-            density=eff_rho,
-            nsolute=self.nsolute,
-            concentration=self.concentration,
-            conmodel=self.conmodel,
-            solute_pos=self.solute_pos,
-            nsolvent=self.nsolvent,
-            tolerance=self.packmol_tolerance,
-            ratio=self.ratio,
-            regions=self.regions,
-            seed=self.seed,
-        )
+        with warnings.catch_warnings():
+            # SimCell.add_solvent() already warned about deprecated options at the user's call site.
+            warnings.simplefilter("ignore", MDInterfaceDeprecationWarning)
+            return make_solvent_box(
+                solvent=self.solvent or None,
+                solute=self.solute or None,
+                volume=[xsize, ysize, eff_zdim],
+                density=eff_rho,
+                nsolute=self.nsolute,
+                concentration=self.concentration,
+                conmodel=self.conmodel,
+                solute_pos=self.solute_pos,
+                nsolvent=self.nsolvent,
+                tolerance=self.packmol_tolerance,
+                ratio=self.ratio,
+                regions=self.regions,
+                seed=self.seed,
+            )

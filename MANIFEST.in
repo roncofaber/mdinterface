@@ -3,7 +3,6 @@ include README.md
 include LICENSE
 include CHANGELOG.md
 include CONTRIBUTING.md
-include requirements.txt
 include pyproject.toml
 include environment-full.yml
 include mkdocs.yml
@@ -30,4 +29,3 @@ recursive-exclude * *.py[co]
 recursive-exclude * .git*
 recursive-exclude * .tox*
 recursive-exclude * .pytest_cache*
-prune docs/superpowers

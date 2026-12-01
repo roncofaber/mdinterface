@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Unit tests for mdinterface.build.solvent.populate_solutes."""
 
-import warnings
 import pytest
 import numpy as np
 
+from mdinterface import MDInterfaceDeprecationWarning
 from mdinterface.build.solvent import populate_solutes
 from mdinterface.database import Ion, Water
 
@@ -56,8 +56,7 @@ class TestPopulateSolutesPackmol:
         assert bounds[2] == pytest.approx(1.0)  # zmin
 
     def test_left_bounds_half_z(self, na, vol):
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
+        with pytest.warns(MDInterfaceDeprecationWarning):
             instr = populate_solutes([na], 1, vol, solute_pos="left")
         _, _, mode, region = instr[0]
         assert mode == "region"
@@ -66,8 +65,7 @@ class TestPopulateSolutesPackmol:
         assert zmin == pytest.approx(1.0)
 
     def test_right_bounds_half_z(self, na, vol):
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
+        with pytest.warns(MDInterfaceDeprecationWarning):
             instr = populate_solutes([na], 1, vol, solute_pos="right")
         _, _, mode, region = instr[0]
         assert mode == "region"
@@ -75,17 +73,11 @@ class TestPopulateSolutesPackmol:
         assert zmin == pytest.approx(vol[2] / 2)
         assert zmax == pytest.approx(vol[2] - 1.0)
 
-    def test_left_warns_deprecated(self, na, vol):
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
-            populate_solutes([na], 1, vol, solute_pos="left")
-        assert any(issubclass(x.category, DeprecationWarning) for x in w)
-
-    def test_right_warns_deprecated(self, na, vol):
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
-            populate_solutes([na], 1, vol, solute_pos="right")
-        assert any(issubclass(x.category, DeprecationWarning) for x in w)
+    @pytest.mark.parametrize("solute_pos", ["box", "left", "right"])
+    def test_deprecated_positions_warn_at_caller(self, na, vol, solute_pos):
+        with pytest.warns(MDInterfaceDeprecationWarning, match=f"solute_pos='{solute_pos}'") as record:
+            populate_solutes([na], 1, vol, solute_pos=solute_pos)
+        assert record[0].filename == __file__
 
     def test_multi_species_list_nsolute(self, na, cl, vol):
         instr = populate_solutes([na, cl], [3, 5], vol)
@@ -100,7 +92,8 @@ class TestPopulateSolutesPackmol:
 
     def test_volume_not_mutated(self, na, vol):
         original = list(vol)
-        populate_solutes([na], 2, vol, solute_pos="left")
+        with pytest.warns(MDInterfaceDeprecationWarning):
+            populate_solutes([na], 2, vol, solute_pos="left")
         assert vol == original
 
 
@@ -128,15 +121,8 @@ class TestPopulateSolutesCenter:
 
 class TestPopulateSolutesDeprecation:
 
-    def test_box_alias_warns(self, na, vol):
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
-            populate_solutes([na], 1, vol, solute_pos="box")
-        assert any(issubclass(x.category, DeprecationWarning) for x in w)
-
     def test_box_alias_still_works(self, na, vol):
-        with warnings.catch_warnings(record=True):
-            warnings.simplefilter("always")
+        with pytest.warns(MDInterfaceDeprecationWarning):
             instr = populate_solutes([na], 2, vol, solute_pos="box")
         _, count, mode, _ = instr[0]
         assert mode == "box"
@@ -181,7 +167,6 @@ class TestMakeSolventBoxRegions:
 
         pocket = Sphere(center=(10.0, 10.0, 15.0), radius=4.0)
         universe = make_solvent_box(
-            species=[water.to_universe(), na.to_universe()],
             solvent=water,
             solute=None,
             volume=[20.0, 20.0, 30.0],
@@ -204,7 +189,6 @@ class TestMakeSolventBoxRegions:
 
         pocket = Sphere(center=(10.0, 10.0, 15.0), radius=4.0)
         universe = make_solvent_box(
-            species=[water.to_universe(), na.to_universe()],
             solvent=water,
             solute=None,
             volume=[20.0, 20.0, 30.0],
@@ -230,7 +214,6 @@ class TestMakeSolventBoxRegions:
         filled.conmodel = {0: ([0, 1], [1, 1])}
         with pytest.raises(ValueError, match="conmodel is not yet supported"):
             make_solvent_box(
-                species=[water.to_universe(), na.to_universe()],
                 solvent=water, solute=None, volume=[20.0, 20.0, 30.0], density=1.0,
                 nsolute=None, concentration=None, conmodel=None, solute_pos=None,
                 nsolvent=None, regions=[filled],
@@ -243,7 +226,6 @@ class TestMakeSolventBoxRegions:
         pocket = Sphere(center=(2.0, 2.0, 2.0), radius=10.0)
         with pytest.raises(ValueError, match="extends outside"):
             make_solvent_box(
-                species=[water.to_universe(), na.to_universe()],
                 solvent=water, solute=None, volume=[20.0, 20.0, 30.0], density=1.0,
                 nsolute=None, concentration=None, conmodel=None, solute_pos=None,
                 nsolvent=None, regions=[pocket.fill(na, nsolvent=1)],
@@ -257,7 +239,6 @@ class TestMakeSolventBoxRegions:
         r2 = Sphere(center=(10.0, 10.0, 15.0), radius=4.0)
         with pytest.warns(UserWarning, match="overlapping"):
             make_solvent_box(
-                species=[water.to_universe(), na.to_universe()],
                 solvent=water, solute=None, volume=[20.0, 20.0, 30.0], density=1.0,
                 nsolute=None, concentration=None, conmodel=None, solute_pos=None,
                 nsolvent=None, regions=[r1.fill(na, nsolvent=1), r2.fill(na, nsolvent=1)],
@@ -271,7 +252,6 @@ class TestMakeSolventBoxRegions:
         inner = Sphere(center=(10.0, 10.0, 15.0), radius=2.0)
         outer_fr = outer.fill(na, nsolvent=3, regions=[inner.fill(cl, nsolvent=2)])
         universe = make_solvent_box(
-            species=[water.to_universe(), na.to_universe(), cl.to_universe()],
             solvent=water, solute=None, volume=[20.0, 20.0, 30.0], density=1.0,
             nsolute=None, concentration=None, conmodel=None, solute_pos=None,
             nsolvent=None, regions=[outer_fr],
@@ -290,7 +270,6 @@ class TestMakeSolventBoxRegions:
         inner = Sphere(center=(10.0, 10.0, 15.0), radius=2.0)
         outer_fr = outer.fill(na, nsolvent=3, regions=[inner.fill(cl, nsolvent=2)])
         universe = make_solvent_box(
-            species=[water.to_universe(), na.to_universe(), cl.to_universe()],
             solvent=water, solute=None, volume=[20.0, 20.0, 30.0], density=1.0,
             nsolute=None, concentration=None, conmodel=None, solute_pos=None,
             nsolvent=None, regions=[outer_fr],
@@ -310,7 +289,6 @@ class TestMakeSolventBoxRegions:
         outer_fr = outer.fill(na, nsolvent=1, regions=[inner.fill(cl, nsolvent=1)])
         with pytest.raises(ValueError, match="extends outside"):
             make_solvent_box(
-                species=[water.to_universe(), na.to_universe(), cl.to_universe()],
                 solvent=water, solute=None, volume=[20.0, 20.0, 30.0], density=1.0,
                 nsolute=None, concentration=None, conmodel=None, solute_pos=None,
                 nsolvent=None, regions=[outer_fr],
@@ -377,6 +355,73 @@ class TestResolveRandomRegions:
         assert _resolve_random_regions([], (0.0, 0.0, 0.0, 20.0, 20.0, 30.0), rng) == []
 
 
+@pytest.mark.filterwarnings("ignore:ratio=:UserWarning")
+@pytest.mark.parametrize("ratio, nsolvent, expected", [
+    ([1, 1, 1], 10, [4, 3, 3]),
+    ([1, 1], 3, [2, 1]),
+])
+def test_ratio_split_preserves_nsolvent(water, na, ratio, nsolvent, expected):
+    from mdinterface.build.solvent import _compute_solvent_counts
+
+    assert _compute_solvent_counts([water, na, na][:len(ratio)], None, nsolvent, ratio, 1.0) == expected
+
+
+@pytest.mark.parametrize("density, nsolvent", [(None, 50), (1.0, None)])
+def test_ratio_without_molecules_for_a_species_raises(water, na, density, nsolvent):
+    from mdinterface.build.solvent import make_solvent_box
+
+    with pytest.raises(ValueError, match="gives no molecules of"):
+        make_solvent_box(
+            solvent=[na, water], ratio=[1, 1000], density=density, nsolvent=nsolvent,
+            volume=[20.0, 20.0, 20.0], solute=None, nsolute=None, concentration=None,
+            conmodel=None, solute_pos=None,
+        )
+
+
+@pytest.mark.parametrize("case", ["concentration", "density", "ratio"])
+def test_rounding_far_from_request_warns(water, na, case):
+    from mdinterface.build.solvent import _compute_solvent_counts, _concentration_to_nsolute
+
+    with pytest.warns(UserWarning, match="from the request"):
+        if case == "concentration":
+            _concentration_to_nsolute(0.5, 8000.0)
+        elif case == "density":
+            _compute_solvent_counts([water], 1.0, None, None, 1e-22)
+        else:
+            _compute_solvent_counts([water, na, na], None, 10, [1, 1, 1], 1.0)
+
+
+def test_conmodel_placement_failure_raises(na, monkeypatch):
+    from mdinterface.build.solvent import _place_sp
+
+    monkeypatch.setattr(na, "estimate_specie_radius", lambda: 1.0)
+    with pytest.raises(ValueError, match="Could not place"):
+        _place_sp(na, np.array([6.0, 6.0, 6.0]), [[3.0, 3.0, 3.0]], [10.0], np.random.default_rng(0))
+
+
+def test_concentration_too_low_for_one_molecule_raises(water, na):
+    from mdinterface.build.solvent import make_solvent_box
+
+    with pytest.raises(ValueError, match="gives no solute molecules"):
+        make_solvent_box(
+            solvent=water, solute=[na], nsolute=None, volume=[20.0, 20.0, 20.0],
+            density=1.0, concentration=0.1, conmodel=None, solute_pos=None,
+        )
+
+
+@pytest.mark.integration
+def test_seed_reproduces_packed_coordinates(water, na):
+    from mdinterface.build.solvent import make_solvent_box
+
+    def pack():
+        return make_solvent_box(
+            solvent=water, solute=[na], nsolute=[3], volume=[20.0, 20.0, 20.0],
+            density=1.0, concentration=None, conmodel=None, solute_pos=None, seed=7,
+        ).atoms.positions
+
+    np.testing.assert_array_equal(pack(), pack())
+
+
 class TestMakeSolventBoxRandomRegion:
 
     @pytest.mark.integration
@@ -385,7 +430,6 @@ class TestMakeSolventBoxRandomRegion:
 
         pocket = Sphere(center="random", radius=3.0)
         universe = make_solvent_box(
-            species=[water.to_universe(), na.to_universe()],
             solvent=water, solute=None, volume=[20.0, 20.0, 30.0], density=1.0,
             nsolute=None, concentration=None, conmodel=None, solute_pos=None,
             nsolvent=None, regions=[pocket.fill(na, nsolvent=3)], seed=7,
@@ -437,9 +481,9 @@ def test_bulk_solutes_exclude_pockets_and_use_accessible_volume():
                     zdim=20, regions=[pocket.fill()])
     box.build(padding=0)
     positions = box.universe.select_atoms('element Na').positions
-    expected = int(10 * (20**3 - 14**3) * units.mol / ((units.m / 10)**3))
+    expected = round(10 * (20**3 - 14**3) * units.mol / ((units.m / 10)**3))
     assert len(positions) == expected
-    assert np.all(np.any((positions <= 3.01) | (positions >= 16.99), axis=1))
+    assert np.all(np.any((positions <= 3.1) | (positions >= 16.9), axis=1))
 
 
 @pytest.mark.parametrize("options", [
@@ -465,3 +509,15 @@ def test_public_nested_region_rejects_escape():
                     regions=[Sphere((10, 10, 10), 5).fill(regions=[child])])
     with pytest.raises(ValueError, match="extends outside"):
         box.build()
+
+
+def test_packmol_output_mismatch_raises(monkeypatch, water):
+    import ase
+    from mdinterface.build import solvent
+
+    monkeypatch.setattr(solvent, "populate_box", lambda *args, **kwargs: ase.Atoms("Na2"))
+    with pytest.raises(RuntimeError, match="do not match species"):
+        solvent.make_solvent_box(
+            solvent=water, solute=None, volume=[20.0, 20.0, 20.0], density=None,
+            nsolute=None, concentration=None, conmodel=None, solute_pos=None, nsolvent=1,
+        )

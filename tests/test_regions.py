@@ -4,7 +4,7 @@
 import math
 import pytest
 
-from mdinterface.build.regions import Region, Sphere, Box, Cylinder, FilledRegion
+from mdinterface.build.regions import Sphere, Box, Cylinder, FilledRegion
 
 
 class TestSphere:

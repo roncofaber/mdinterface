@@ -50,3 +50,15 @@ All messages are prefixed with `[mdi]` and a compact 4-character level name:
 ## Integration with existing logging config
 
 Since `mdinterface` uses a dedicated `"mdinterface"` logger subtree, it coexists cleanly with any logging configuration you already have in your application. `set_verbosity` only affects the `"mdinterface"` logger family and does not touch the root logger.
+
+## Deprecation warnings
+
+Deprecated options emit `mdinterface.MDInterfaceDeprecationWarning` through Python's `warnings` module, independently of the logging level. It subclasses `FutureWarning`, so Python shows it by default and points at the line that used the deprecated option. Silence or escalate it with the standard filters:
+
+```python
+import warnings
+from mdinterface import MDInterfaceDeprecationWarning
+
+warnings.filterwarnings("ignore", category=MDInterfaceDeprecationWarning)
+warnings.filterwarnings("error", category=MDInterfaceDeprecationWarning)  # fail fast in tests
+```

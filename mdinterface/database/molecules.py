@@ -9,7 +9,7 @@ Lim et al., J. Chem. Theory Comput. 2021, 17, 821.
 """
 
 from mdinterface.core.specie import Specie
-from mdinterface.core.topology import Atom, Bond, Angle, Dihedral, Improper
+from mdinterface.core.topology import Bond, Angle
 
 #%%
 # solvent https://docs.lammps.org/Howto_tip3p.html (Ewald model)

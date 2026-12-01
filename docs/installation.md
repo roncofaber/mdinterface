@@ -2,9 +2,9 @@
 
 ## Requirements
 
-- **Python** 3.10-3.14
+- **Python** 3.11-3.14
 
-Core dependencies are handled automatically by `pip`, including RDKit and the upstream PACKMOL package and executable. See [requirements.txt](https://github.com/roncofaber/mdinterface/blob/main/requirements.txt).
+Core dependencies are handled automatically by `pip`, including RDKit and the upstream PACKMOL package and executable. They are declared in [pyproject.toml](https://github.com/roncofaber/mdinterface/blob/main/pyproject.toml).
 
 ## Installing mdinterface
 
@@ -26,7 +26,7 @@ Core dependencies are handled automatically by `pip`, including RDKit and the up
 
 ```bash
 pip install mdinterface[resp]   # RESP charge analysis (PySCF / gpu4pyscf)
-pip install mdinterface[aimd]   # FAIRChem AIMD
+pip install mdinterface[aimd]   # FAIRChem for UMA relaxation and MD
 pip install mdinterface[all]    # everything
 ```
 
@@ -90,7 +90,7 @@ mamba env create -f environment-full.yml
 mamba activate mdinterface-full
 ```
 
-This installs Python 3.12, the local mdinterface checkout, the mdinterface-compatible LigParGen fork, Open Babel, AmberTools, OpenFF Toolkit and Interchange, CPU-only NAGL and PyTorch, PACKMOL, the test suite, and documentation tooling. The full environment uses Python 3.12 and NumPy 1.x to satisfy the current AmberTools dependency stack, while the core mdinterface package continues to support Python 3.10-3.14. BOSS is not included and must still be configured through `BOSSdir`.
+This installs Python 3.12, the local mdinterface checkout, the mdinterface-compatible LigParGen fork, Open Babel, AmberTools, OpenFF Toolkit and Interchange, CPU-only NAGL and PyTorch, PACKMOL, the test suite, and documentation tooling. The full environment uses Python 3.12 and NumPy 1.x to satisfy the current AmberTools dependency stack, while the core mdinterface package continues to support Python 3.11-3.14. BOSS is not included and must still be configured through `BOSSdir`.
 
 If LigParGen is cloned next to mdinterface, replace the installed Git version with the local checkout for development:
 
@@ -104,7 +104,9 @@ OpenFF 2.2.1 parameterization has been validated through AmberTools, and OpenFF 
 
 Install [PySCF](https://github.com/pyscf/pyscf) and [PyMBXAS](https://gitlab.com/roncofaber/pymbxas). RESP fitting currently requires [gpu4pyscf](https://github.com/pyscf/gpu4pyscf).
 
-### AIMD with FAIRChem
+### FAIRChem UMA for relaxation and MD
+
+`Specie.relax_structure()` and `Specie.run_aimd()` work with any ASE calculator. FAIRChem provides the UMA calculator used in the documentation examples:
 
 ```bash
 pip install fairchem-core

@@ -23,16 +23,16 @@ class TestRunLigParGenFailures:
         assert "ligpargen.git@ad78036842318f166531be41cfcbc3563d7c5476" in str(error.value)
         assert error.value.tempdir is None
 
-    def test_missing_bossdir_raises_actionable_error(self, monkeypatch):
+    def test_missing_bossdir_raises_actionable_error(self, monkeypatch, tmp_path):
         monkeypatch.setattr("mdinterface.externals.ligpargen.shutil.which", lambda name: f"/usr/bin/{name}")
         monkeypatch.setattr("mdinterface.config.load_config", lambda: None)
         monkeypatch.delenv("BOSSdir", raising=False)
-        monkeypatch.setenv("MDINT_CONFIG_DIR", "/tmp/mdinterface-config")
+        monkeypatch.setenv("MDINT_CONFIG_DIR", str(tmp_path))
 
         with pytest.raises(LigParGenError, match="BOSSdir is not configured") as error:
             run_ligpargen(Atoms("NH3"))
 
-        assert "/tmp/mdinterface-config/config.ini" in str(error.value)
+        assert str(tmp_path / "config.ini") in str(error.value)
 
     def test_missing_openbabel_raises_actionable_error(self, monkeypatch):
         monkeypatch.setattr(
