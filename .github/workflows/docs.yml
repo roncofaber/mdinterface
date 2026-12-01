@@ -1,14 +1,18 @@
 name: Deploy docs
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - "docs/**"
-      - "mdinterface/**"
-      - "mkdocs.yml"
-      - "pyproject.toml"
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref to build and deploy
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Git ref to build and deploy (for example v2.0.1)
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -16,17 +20,24 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: docs-deploy
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
 
       - name: Install dependencies
         run: |
-          pip install -r docs/requirements.txt
-          pip install -e .
+          python -m pip install --upgrade pip
+          python -m pip install -r docs/requirements.txt
+          python -m pip install -e .
 
       - name: Deploy to GitHub Pages
-        run: mkdocs gh-deploy --force
+        run: mkdocs gh-deploy --force --strict

@@ -105,6 +105,14 @@ jobs:
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
 
+  docs:
+    needs: [preflight, publish]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/docs.yml
+    with:
+      ref: ${{ needs.preflight.outputs.tag }}
+
   release:
     needs: [preflight, publish]
     runs-on: ubuntu-latest
