@@ -75,7 +75,7 @@ jobs:
             echo "ERROR: $TAG ($SHA) is not on main"
             exit 1
           fi
-          PASSED=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$SHA" --event push --status success --json databaseId --jq length)
+          PASSED=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$SHA" --event push --json conclusion --jq '[.[] | select(.conclusion == "success")] | length')
           if [ "$PASSED" -eq 0 ]; then
             echo "ERROR: CI has not passed on main for $SHA; re-run it before releasing"
             exit 1
