@@ -4,6 +4,10 @@ All notable changes to mdinterface are documented here.
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-01
+
+Requires Python 3.11 and makes solvent building reproducible and explicit: seeds cover PACKMOL, molecule counts are rounded and reported, and impossible requests raise instead of silently dropping molecules. Relaxation and MD work with any ASE calculator, and LAMMPS data files written by LAMMPS or mdinterface read back reliably.
+
 ### Added
 - `mdinterface.MDInterfaceDeprecationWarning` marks deprecated options and subclasses `FutureWarning` so the warnings are visible by default.
 - `run_aimd()` and `Specie.run_aimd()` accept `seed` to reproduce the initial velocities and thermostat noise.
