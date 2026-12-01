@@ -5,7 +5,7 @@ Optional integrations with third-party tools.
 
 Exposes wrappers for LigParGen (OPLS-AA parameters), Open Babel (charge
 models), PySCF/gpu4pyscf (RESP charges), ASE optimisers (structure
-relaxation), and FAIRChem (AIMD).  Missing optional dependencies are handled
+relaxation and Langevin MD with any ASE calculator).  Missing optional dependencies are handled
 gracefully at import time.
 """
 
@@ -16,7 +16,7 @@ from .optimization import relax_structure
 
 
 def run_aimd(*args, **kwargs):
-    """Run AIMD while importing the optional FAIRChem integration on demand."""
+    """Run Langevin MD; see :func:`mdinterface.externals.aimd.run_aimd`."""
     from .aimd import run_aimd as _run_aimd
 
     return _run_aimd(*args, **kwargs)

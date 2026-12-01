@@ -26,7 +26,7 @@ Core dependencies are handled automatically by `pip`, including RDKit and the up
 
 ```bash
 pip install mdinterface[resp]   # RESP charge analysis (PySCF / gpu4pyscf)
-pip install mdinterface[aimd]   # FAIRChem AIMD
+pip install mdinterface[aimd]   # FAIRChem for UMA relaxation and MD
 pip install mdinterface[all]    # everything
 ```
 
@@ -104,7 +104,9 @@ OpenFF 2.2.1 parameterization has been validated through AmberTools, and OpenFF 
 
 Install [PySCF](https://github.com/pyscf/pyscf) and [PyMBXAS](https://gitlab.com/roncofaber/pymbxas). RESP fitting currently requires [gpu4pyscf](https://github.com/pyscf/gpu4pyscf).
 
-### AIMD with FAIRChem
+### FAIRChem UMA for relaxation and MD
+
+`Specie.relax_structure()` and `Specie.run_aimd()` work with any ASE calculator. FAIRChem provides the UMA calculator used in the documentation examples:
 
 ```bash
 pip install fairchem-core

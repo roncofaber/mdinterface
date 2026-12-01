@@ -290,6 +290,20 @@ def test_lammps_write_data_round_trip(tmp_path):
         assert Specie(lammps_data=tmp_path / name)._definition_key() == expected
 
 
+def test_run_aimd_updates_specie_and_is_reproducible():
+    from ase.calculators.emt import EMT
+
+    def run(seed):
+        specie = Specie(ase.Atoms("Cu3", positions=[[0, 0, 0], [2.5, 0, 0], [0, 2.5, 0]]))
+        final = specie.run_aimd(calc=EMT(), steps=5, seed=seed)
+        np.testing.assert_allclose(specie.atoms.get_all_distances(), final.get_all_distances())
+        return final.positions
+
+    with pytest.raises(ValueError, match="needs an ASE calculator"):
+        Specie(ase.Atoms("Cu3", positions=[[0, 0, 0], [2.5, 0, 0], [0, 2.5, 0]])).run_aimd()
+    np.testing.assert_array_equal(run(4), run(4))
+
+
 def test_relax_structure_uses_a_copy_and_any_ase_calculator():
     from ase.calculators.emt import EMT
 

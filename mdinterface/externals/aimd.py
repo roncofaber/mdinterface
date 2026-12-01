@@ -1,114 +1,108 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Created on Fri Oct  3 11:59:31 2025
+Langevin molecular dynamics with ASE and any ASE calculator.
 
 @author: roncofaber
 """
 
 import logging
 
+import numpy as np
 from ase import units
 from ase.io import Trajectory
 from ase.md import MDLogger
 from ase.md.langevin import Langevin
-from ase.md.velocitydistribution import MaxwellBoltzmannDistribution
+
+try:
+    from ase.md.velocitydistribution import thermalize_momenta
+except ImportError:  # ASE < 3.29
+    from ase.md.velocitydistribution import MaxwellBoltzmannDistribution
+
+    def thermalize_momenta(atoms, temperature_K, rng=None):
+        MaxwellBoltzmannDistribution(atoms, temperature_K=temperature_K, rng=rng)
 
 logger = logging.getLogger(__name__)
 
-# Optional fairchem import
-try:
-    from fairchem.core import pretrained_mlip, FAIRChemCalculator
-    FAIRCHEM_AVAILABLE = True
-except ImportError:
-    FAIRCHEM_AVAILABLE = False
-
 #%%
 
-def run_aimd(atoms, timestep=0.5, temperature_K=300, friction=0.1, steps=1000,
-             trajectory=None, logfile=None, **kwargs):
+def run_aimd(atoms, timestep=0.5, temperature_K=300, friction=0.01, steps=1000,
+             trajectory=None, logfile=None, seed=None, **kwargs):
     """
-    Perform Ab Initio Molecular Dynamics (AIMD) using ASE and FAIRChem.
+    Run Langevin molecular dynamics with the calculator attached to *atoms*.
 
     Parameters
     ----------
     atoms : ase.Atoms
-        The atomic structure to run the AIMD on.
-    timestep : float, default 0.1
-        Time step for the simulation in fs.
+        Starting structure, with an ASE calculator attached. It is not modified.
+    timestep : float, default 0.5
+        Time step in fs.
     temperature_K : float, default 300
-        Target temperature for the Langevin dynamics in Kelvin.
-    friction : float, default 0.001
-        Frictional damping coefficient in 1/fs.
+        Langevin target temperature in Kelvin; also used for the initial
+        Maxwell-Boltzmann velocities.
+    friction : float, default 0.01
+        Langevin friction coefficient in 1/fs.
     steps : int, default 1000
-        Number of time steps to run the AIMD.
+        Number of time steps.
     trajectory : str, optional
         Path to save the MD trajectory.
     logfile : str, optional
         Path to save the MD log.
+    seed : int, optional
+        Seed for the initial velocities and the Langevin noise. The same seed
+        and inputs reproduce the same trajectory with a deterministic calculator.
     **kwargs
-        Additional arguments passed to the Langevin integrator.
+        Additional arguments passed to the Langevin integrator. ``fixcm``
+        defaults to False, which ASE recommends because fixing the center of
+        mass does not sample the NVT ensemble exactly.
 
     Returns
     -------
     ase.Atoms
-        The atomic structure after AIMD simulation.
+        A copy of *atoms* at the end of the run, with the calculator attached.
 
     Raises
     ------
-    ImportError
-        If fairchem is not installed.
     ValueError
-        If there's an error loading FAIRChem models.
+        If *atoms* has no calculator.
     """
+    if atoms.calc is None:
+        raise ValueError("run_aimd needs an ASE calculator attached to atoms (atoms.calc = ...).")
 
-    if not FAIRCHEM_AVAILABLE:
-        raise ImportError(
-            "FAIRChem is required for AIMD simulations but is not installed. "
-            "Install it with: pip install fairchem-core"
-        )
-
-    logger.info("AIMD: %d atoms,  T=%d K,  dt=%.2f fs,  %d steps  (%.3f ps)",
+    logger.info("MD: %d atoms,  T=%d K,  dt=%.2f fs,  %d steps  (%.3f ps)",
                 len(atoms), temperature_K, timestep, steps, timestep * steps / 1000)
 
-    # Make a copy to avoid modifying the original
-    aimd_atoms = atoms.copy()
+    rng = np.random.default_rng(seed)
+    md_atoms = atoms.copy()
+    md_atoms.calc = atoms.calc
 
-    # Ensure the computation setup with a fairchem calculator
-    try:
-        predictor = pretrained_mlip.get_predict_unit("uma-s-1p1", device="cuda")
-        calc = FAIRChemCalculator(predictor, task_name="omol")
-        logger.debug("  >> UMA calculator loaded")
-    except Exception as e:
-        raise ValueError(f"Error loading UMA or OMol models: {e}")
+    thermalize_momenta(md_atoms, temperature_K, rng=rng)
+    kwargs.setdefault("fixcm", False)
 
-    aimd_atoms.calc = calc
-
-    # start velocities
-    MaxwellBoltzmannDistribution(aimd_atoms, temperature_K=temperature_K)
-    logger.debug("  >> Maxwell-Boltzmann velocities initialized")
-
-    # Initialize Langevin dynamics
     dyn = Langevin(
-            aimd_atoms,
+            md_atoms,
             timestep=timestep * units.fs,
             temperature_K=temperature_K,
             friction=friction / units.fs,
+            rng=rng,
             **kwargs
             )
 
-    # define traj and logger
+    traj = None
     if trajectory:
-        npt_traj = Trajectory(trajectory, mode="w", atoms=aimd_atoms)
-        dyn.attach(npt_traj.write, interval=1)
+        traj = Trajectory(trajectory, mode="w", atoms=md_atoms)
+        dyn.attach(traj.write, interval=1)
         logger.debug("  >> trajectory -> %s", trajectory)
     if logfile:
-        npt_log  = MDLogger(dyn, aimd_atoms, logfile, stress=False, peratom=False, mode="w")
-        dyn.attach(npt_log, interval=1)
+        dyn.attach(MDLogger(dyn, md_atoms, logfile, stress=False, peratom=False, mode="w"),
+                   interval=1)
         logger.debug("  >> log        -> %s", logfile)
 
-    # Run the dynamics
-    dyn.run(steps)
+    try:
+        dyn.run(steps)
+    finally:
+        if traj is not None:
+            traj.close()
     logger.info("  >> done: %.3f ps simulated", timestep * steps / 1000)
 
-    return aimd_atoms
+    return md_atoms
