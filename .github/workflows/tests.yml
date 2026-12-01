@@ -10,7 +10,7 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -36,7 +36,7 @@ jobs:
         run: pytest -q -m "not integration"
 
   integration:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -68,7 +68,7 @@ jobs:
           path: coverage.xml
 
   minimum-dependencies:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -83,6 +83,28 @@ jobs:
         run: |
           python -m pip install --upgrade pip uv
           uv pip install --system --resolution lowest-direct -e .[test]
+
+      - name: Run complete suite
+        run: pytest -q
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install package
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e .[test]
 
       - name: Run complete suite
         run: pytest -q
