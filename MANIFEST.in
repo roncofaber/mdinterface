@@ -29,4 +29,3 @@ recursive-exclude * *.py[co]
 recursive-exclude * .git*
 recursive-exclude * .tox*
 recursive-exclude * .pytest_cache*
-prune docs/superpowers

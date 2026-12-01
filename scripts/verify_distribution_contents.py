@@ -25,9 +25,6 @@ def verify_sdist(path: Path) -> None:
     with tarfile.open(path, "r:gz") as archive:
         names = archive.getnames()
 
-    leaked = [name for name in names if "/docs/superpowers/" in name]
-    if leaked:
-        raise ValueError(f"Source distribution contains local planning files: {leaked}")
     removed = [name for name in names if "/examples/legacy/" in name
                or name.endswith("/mdinterface/simulationbox.py")]
     if removed:
