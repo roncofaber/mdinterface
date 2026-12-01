@@ -16,6 +16,9 @@ permissions:
 jobs:
   preflight:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     outputs:
       version: ${{ steps.resolve.outputs.version }}
       tag: ${{ steps.resolve.outputs.tag }}
@@ -61,28 +64,38 @@ jobs:
       - name: Verify changelog summary exists
         run: python scripts/extract_changelog_summary.py "${{ steps.resolve.outputs.version }}" > /dev/null
 
-  test:
-    needs: preflight
-    uses: ./.github/workflows/tests.yml
-    with:
-      ref: ${{ needs.preflight.outputs.tag }}
+      - name: Verify CI passed on the tagged commit in main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          SHA=$(git rev-parse HEAD)
+          STATUS=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$SHA" --jq .status)
+          if [ "$STATUS" != "identical" ] && [ "$STATUS" != "behind" ]; then
+            echo "ERROR: $TAG ($SHA) is not on main"
+            exit 1
+          fi
+          PASSED=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$SHA" --event push --status success --json databaseId --jq length)
+          if [ "$PASSED" -eq 0 ]; then
+            echo "ERROR: CI has not passed on main for $SHA; re-run it before releasing"
+            exit 1
+          fi
 
   build:
-    needs: [preflight, test]
+    needs: preflight
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.preflight.outputs.tag }}
 
-      - uses: actions/setup-python@v7
+      - uses: astral-sh/setup-uv@v10.4.1
         with:
           python-version: "3.11"
+          activate-environment: true
 
       - name: Build sdist and wheel
-        run: |
-          pip install build
-          python -m build
+        run: uv build
 
       - name: Verify distribution contents
         run: python scripts/verify_distribution_contents.py dist
