@@ -30,7 +30,7 @@ jobs:
       - name: Install package
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e .[test]
+          python -m pip install -e ".[test]"
 
       - name: Run unit tests
         run: pytest -q -m "not integration"
@@ -52,7 +52,7 @@ jobs:
       - name: Install package
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e .[test]
+          python -m pip install -e ".[test]"
 
       - name: Install molecular dynamics engines
         run: |
@@ -82,14 +82,21 @@ jobs:
       - name: Install lowest declared dependency versions
         run: |
           python -m pip install --upgrade pip uv
-          uv pip install --system --resolution lowest-direct -e .[test]
+          uv pip install --system --resolution lowest-direct -e ".[test]"
 
       - name: Run complete suite
         run: pytest -q
 
-  macos:
-    runs-on: macos-latest
+  platforms:
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
         with:
@@ -104,7 +111,7 @@ jobs:
       - name: Install package
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e .[test]
+          python -m pip install -e ".[test]"
 
       - name: Run complete suite
         run: pytest -q
