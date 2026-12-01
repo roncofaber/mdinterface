@@ -12,6 +12,8 @@ All notable changes to mdinterface are documented here.
 - Minimum dependency versions are raised to tested releases: MDAnalysis 2.7.0, ASE 3.23.0, NumPy 1.23.2 and NetworkX 2.6.2.
 - SciPy 1.9.2 or newer is a declared dependency; it was previously installed only through ASE and MDAnalysis.
 - The unneeded `configparser` backport is no longer installed.
+- The undocumented `mdinterface.read` trajectory modules and the `mdinterface.utils.poisson` and `mdinterface.utils.units` helpers are removed; use mdatlas for LAMMPS trajectory analysis.
+- `populate_box()` no longer accepts the `"zfixed"` instruction, which ignored its coordinates and placed molecules anywhere along z.
 - `Specie` names are no longer truncated to 4 characters, so default names are the full chemical formula.
 - `make_solvent_box()` no longer accepts `species` and takes keyword arguments only.
 - `SimCell.write_lammps()` labels data-file sections with style comments such as `Atoms # full`, `Bond Coeffs # harmonic` and `Dihedral Coeffs # opls`, so files identify their parameter format.
@@ -25,6 +27,7 @@ All notable changes to mdinterface are documented here.
 - `read_lammps_data_file()` raises `ValueError` for unsupported sections, styles or coefficient layouts, including OpenFF Fourier torsions, instead of misreading them.
 - `SimCell.write_lammps(atom_style="atomic")` omits bonded topology and bonded coefficients, which LAMMPS rejects for the atomic style.
 - `SimCell.write_lammps()` raises `ValueError` for atom styles other than `full` or `atomic` instead of writing an empty Atoms section.
+- `populate_box()` rejects unknown instruction types before running PACKMOL and names the valid types.
 - Repeated `SimCell.build()` calls tile and size the cell from the requested `xysize` instead of the previous build's final, possibly axis-permuted, dimensions.
 
 ## [2.0.1] - 2026-09-28
