@@ -34,23 +34,26 @@ python scripts/verify_distribution_contents.py dist
 
 Confirm that the wheel and source distribution contain the expected files before publishing.
 
-## 4. Commit and tag
+## 4. Merge and tag
 
-Commit the version and changelog together, push the release commit, then create and push the matching tag:
+`main` is protected and accepts changes only through a pull request whose CI checks pass. Commit the version and changelog together on `dev`, push, and merge `dev` into `main` through a pull request. Then tag the merge commit:
 
 ```bash
 git add mdinterface/__init__.py CHANGELOG.md
 git commit -m "Bump version to X.Y.Z"
-git push origin main
+git push origin dev
+gh pr create --base main --head dev --title "Release X.Y.Z"
+# after the pull request is merged
+git switch main && git pull
 git tag vX.Y.Z
 git push origin vX.Y.Z
 ```
 
 Pushing the tag runs `.github/workflows/release.yml`. The workflow validates the version and changelog, runs tests, builds the distributions, publishes them to PyPI, deploys the documentation built from the tag, and creates a draft GitHub release. Pushes to `main` do not deploy documentation, so the published site always matches the latest release.
 
-## 5. Publish the GitHub release
+## 5. Approve PyPI and publish the GitHub release
 
-Review the draft release notes and artifacts on GitHub, then publish the draft manually. PyPI publishing completes before the draft GitHub release is created.
+The PyPI job runs in the `pypi` environment, which waits for a maintainer to approve the deployment in the Actions run. After PyPI publishing completes, the workflow creates a draft GitHub release; review its notes and artifacts, then publish it manually.
 
 ## Re-running a failed release
 
