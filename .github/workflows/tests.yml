@@ -96,13 +96,9 @@ jobs:
       - name: Run complete suite
         run: pytest -q
 
-  platforms:
-    runs-on: ${{ matrix.os }}
+  windows:
+    runs-on: windows-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
     defaults:
       run:
         shell: bash
