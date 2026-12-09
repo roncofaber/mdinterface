@@ -9,6 +9,7 @@ All notable changes to mdinterface are documented here.
 - `Specie(lammps_data=...)` adds zero-coefficient angles and dihedrals for bonded paths the file leaves out, such as mdinterface 1.x output, and `SimCell.write_lammps(zero_interactions=False)` leaves out angles, dihedrals and impropers with zero force constants.
 
 ### Changed
+- `SimCell.build(stack_axis="x")` and `stack_axis="y"` rotate the system instead of mirroring it, so chiral molecules keep their handedness; the former stacking coordinate now runs in reverse (`xsize - x` or `ysize - y`).
 - `Specie(lammps_data=...)` keeps the file's atom, bond, angle, dihedral and improper type IDs by default, including unused types, and `SimCell.write_lammps()` writes them unchanged, so input scripts that select types by number keep working; pass `keep_ids=False` to merge identical types and renumber.
 - `SimCell.write_lammps()` keeps the molecule IDs of species read with `keep_ids=True` and numbers other molecules, tiled copies and colliding IDs after the highest kept ID; systems without kept species are numbered as before.
 - LAMMPS data, coefficient, GROMACS `.itp`, `.top` and `.gro` files name the mdinterface version and source commit in their title or header line, and `structure.json` adds `generator.commit`.
@@ -22,6 +23,12 @@ All notable changes to mdinterface are documented here.
 
 ### Fixed
 - `Specie` keeps impropers whose central atom is not their lowest-numbered atom, which were silently dropped when read from a LAMMPS data file or LigParGen output.
+- `SimCell.write_gromacs()` exports tiled slabs and repeated slab or prebuilt layers of one species, each as a molecule of its tiled slab, named `{resname}_s{i}` when layers share a name; `.itp` atom names are element symbols, matching the `.gro` file.
+- `SimCell.add_solvent(dilate=...)` counts solvent and solute for the undilated box, so `concentration` no longer multiplies the solute count by `dilate`, and regions no longer overpack the solvent.
+- `SimCell.build()` skips slab layers with `nlayers=0` instead of raising `AttributeError`, and `populate_box()` returns `None` without running PACKMOL when every count is zero.
+- `make_solvent_box()` accepts a tuple or array `volume`.
+- `DATAWriter` header counts only interactions inside the written selection, and rows without charges are labelled `Atoms # molecular`.
+- `Specie(lammps_data=...)` reads header type counts separated by tabs.
 - `SimCell.add_prebuilt()` no longer tiles a layer whose cell is smaller than the requested XY size; the layer keeps its own cell.
 - `SimCell.write_lammps()` with coefficients writes data files with the permissions set by the umask instead of `0600`, which hid them from group members on shared storage.
 - `load_config()` reads `config.ini` from `MDINT_CONFIG_DIR` when it is set, so the file read matches the path named in the LigParGen `BOSSdir` error.

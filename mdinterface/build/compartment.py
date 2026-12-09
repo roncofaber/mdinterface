@@ -97,7 +97,7 @@ class SolventCompartment(Compartment):
                 solvent=self.solvent or None,
                 solute=self.solute or None,
                 volume=[xsize, ysize, eff_zdim],
-                density=eff_rho,
+                density=self.density,
                 nsolute=self.nsolute,
                 concentration=self.concentration,
                 conmodel=self.conmodel,
@@ -107,4 +107,5 @@ class SolventCompartment(Compartment):
                 ratio=self.ratio,
                 regions=self.regions,
                 seed=self.seed,
+                dilate=self.dilate,
             )

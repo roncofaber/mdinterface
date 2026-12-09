@@ -519,6 +519,7 @@ def make_solvent_box(
     ratio: Optional[List[float]] = None,
     regions: Optional[List["FilledRegion"]] = None,
     seed: Optional[int] = None,
+    dilate: float = 1.0,
 ) -> Optional[mda.Universe]:
     """
     Build a solvent box with optional dissolved species.
@@ -564,6 +565,10 @@ def make_solvent_box(
         Seed for every random choice in the box: `center="random"` regions,
         `conmodel` positions and the PACKMOL seed. The same seed and inputs
         reproduce identical coordinates; ``None`` gives a different box each call.
+    dilate : float
+        Factor by which *volume* is larger than the box the molecules are
+        counted for: density and concentration give the counts of
+        ``volume / dilate`` minus the regions, packed into *volume*.
 
     Returns
     -------
@@ -594,8 +599,9 @@ def make_solvent_box(
             "regions cannot be combined with conmodel or solute_pos='center'; "
             "use Region.fill() for confined solutes."
         )
+    count_volume_A3 = np.prod(volume) / dilate - region_volume_A3
     if concentration is not None:
-        nsolute = _concentration_to_nsolute(concentration, np.prod(volume) - region_volume_A3)
+        nsolute = _concentration_to_nsolute(concentration, count_volume_A3)
     if (conmodel is not None) or (nsolute is not None and solute is not None):
         solute_instr = populate_solutes(solute, nsolute, volume, solute_pos=solute_pos,
                                        conmodel=conmodel, rng=rng)
@@ -605,7 +611,7 @@ def make_solvent_box(
 
     # solvents
     if solvents:
-        solvent_volume = 1e-24 * (np.prod(volume) - region_volume_A3)
+        solvent_volume = 1e-24 * count_volume_A3
         counts = _compute_solvent_counts(solvents, density, nsolvent, ratio, solvent_volume)
 
         for sp, n in zip(solvents, counts):
@@ -622,6 +628,6 @@ def make_solvent_box(
         return None
 
     solution = mda.Merge(*_assemble_packed(packed, instructions))
-    solution.dimensions = volume + [90, 90, 90]
+    solution.dimensions = [*volume, 90, 90, 90]
 
     return solution

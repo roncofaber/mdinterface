@@ -349,3 +349,28 @@ def test_packed_electrolyte_energy_and_forces(tmp_path):
                      nsolute=[2, 2], packmol_tolerance=3.5, seed=42)
     cell.build()
     compare_engines(cell, tmp_path)
+
+
+def test_tiled_and_repeated_slabs_export_one_molecule_type_per_layer(tmp_path):
+    from mdinterface.database import Metal111
+    cell = SimCell(xysize=[15, 15], verbose=False)
+    gold = Metal111("Au")
+    cell.add_slab(gold)
+    cell.add_slab(gold)
+    cell.build()
+    cell.write_gromacs(outdir=tmp_path)
+    molecules = sections(tmp_path / "system.top")["molecules"]
+    assert [name for name, _ in molecules] == ["Au6_s0", "Au6_s1"]
+    per_layer = len(cell.universe.atoms) // 2
+    assert all(len(sections(tmp_path / f"{name}.itp")["atoms"]) == per_layer for name, _ in molecules)
+
+
+def test_itp_atom_names_match_the_gro_names(tmp_path):
+    from ase import Atoms
+    water = Specie(Atoms("OH2", positions=[[0, 0, 0], [0.96, 0, 0], [-0.24, 0.93, 0]]), name="WAT",
+                   charges=[-0.8, 0.4, 0.4],
+                   atom_types=[Atom("O", "OW", eps=0.15, sig=3.15), Atom("H", "HW", eps=0.0, sig=1.0),
+                               Atom("H", "HW", eps=0.0, sig=1.0)],
+                   bonds=[Bond("OW", "HW", kr=450, r0=0.96)], angles=[Angle("HW", "OW", "HW", kr=55, theta0=104.5)])
+    write_gromacs_itp(water, filename=tmp_path / "wat.itp")
+    assert [row[4] for row in sections(tmp_path / "wat.itp")["atoms"]] == ["O", "H", "H"]

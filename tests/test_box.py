@@ -218,3 +218,9 @@ class TestMakeInterfaceSlab:
                 5.0,
                 5.0,
             )
+
+
+def test_populate_box_with_only_zero_counts_returns_none_without_packmol(monkeypatch):
+    from mdinterface.database import Ion
+    monkeypatch.setattr("mdinterface.build.box.subprocess.run", lambda *a, **k: pytest.fail("PACKMOL ran"))
+    assert populate_box([20, 20, 20], [(Ion("Na"), 0, "box")]) is None

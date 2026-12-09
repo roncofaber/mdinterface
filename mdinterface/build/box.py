@@ -132,8 +132,8 @@ def populate_box(
         raise TypeError("volume dimensions must be numeric.") from exc
     if not np.all(np.isfinite(volume)) or np.any(volume <= 0):
         raise ValueError(f"volume dimensions must be finite and positive, got {volume.tolist()}.")
-    for instruction in instructions:
-        _molecule_count(instruction)
+    if not any(_molecule_count(instruction) for instruction in instructions):
+        return None
 
     # generate box boundaries with 1 AA padding
     box = np.concatenate(([1,1,1], volume-1)).tolist()

@@ -113,9 +113,10 @@ def _read_sections(filename):
             elif rows is not None:
                 rows.append(body.split())
             else:
-                count, _, name = body.partition(" ")
-                if name.strip() in _HEADER_TYPES and count.isdigit():
-                    type_counts[_HEADER_TYPES[name.strip()]] = int(count)
+                count, *words = body.split()
+                name = " ".join(words)
+                if name in _HEADER_TYPES and count.isdigit():
+                    type_counts[_HEADER_TYPES[name]] = int(count)
     return sections, type_counts
 
 

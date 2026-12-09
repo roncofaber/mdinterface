@@ -521,3 +521,12 @@ def test_packmol_output_mismatch_raises(monkeypatch, water):
             solvent=water, solute=None, volume=[20.0, 20.0, 20.0], density=None,
             nsolute=None, concentration=None, conmodel=None, solute_pos=None, nsolvent=1,
         )
+
+
+@pytest.mark.integration
+def test_make_solvent_box_accepts_a_volume_tuple():
+    from mdinterface.build.solvent import make_solvent_box
+    from mdinterface.database import Water
+    box = make_solvent_box(solvent=[Water()], solute=None, volume=(15.0, 15.0, 15.0), density=1.0,
+                           nsolute=None, concentration=None, conmodel=None, solute_pos=None, seed=1)
+    assert np.allclose(box.dimensions, [15, 15, 15, 90, 90, 90])

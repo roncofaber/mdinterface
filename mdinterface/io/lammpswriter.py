@@ -82,15 +82,15 @@ class DATAWriter(base.WriterBase):
                                  self.units['length']+'/'+self.units['time'])
 
     def _write_atoms(self, atoms, data, atom_style):
-        self.f.write('\n')
-        self.f.write(f'Atoms # {atom_style}\n')
-        self.f.write('\n')
-
         try:
             charges = atoms.charges
             has_charges = True
         except (NoDataError, AttributeError):
             has_charges = False
+
+        self.f.write('\n')
+        self.f.write(f'Atoms # {"molecular" if atom_style == "full" and not has_charges else atom_style}\n')
+        self.f.write('\n')
 
         indices = atoms.indices + 1
         i_l = len(str(indices.max()))
@@ -252,11 +252,10 @@ class DATAWriter(base.WriterBase):
             counted = []
             for btype, attr_name in attrs if atom_style == "full" else []:
                 try:
-                    features[btype] = atoms.__getattribute__(attr_name)
+                    features[btype] = atoms.__getattribute__(attr_name).atomgroup_intersection(
+                                        atoms, strict=True)
                     self.f.write('{:>12d}  {}\n'.format(len(features[btype]),
                                                         attr_name))
-                    features[btype] = features[btype].atomgroup_intersection(
-                                        atoms, strict=True)
                     counted.append(btype)
                 except AttributeError:
                     if self._types.types[attr_name]:

@@ -209,9 +209,8 @@ def write_gromacs_itp(specie, filename=None, *, include_atomtypes=True):
         f.write("[ atoms ]\n")
         f.write(ATOMS_HDR.format(
             "nr", "type", "resnr", "residu", "atom", "cgnr", "charge", "mass"))
-        for ii, (atype, charge, mass, sid) in enumerate(
-                zip(atom_types, charges, masses, specie._sids)):
-            atom_name = sid.split("_")[0]
+        for ii, (atype, charge, mass, atom_name) in enumerate(
+                zip(atom_types, charges, masses, specie.atoms.get_chemical_symbols())):
             f.write(ATOMS_FMT.format(
                 ii+1, atype, 1, specie.resname, atom_name, ii+1, charge, mass))
         f.write("\n")

@@ -261,3 +261,24 @@ def test_data_writer_without_type_map_declares_only_the_selection_types(tmp_path
     with DATAWriter(str(path)) as writer:
         writer.write(universe.atoms[:1])
     assert " 1  atom types\n" in path.read_text()
+
+
+def test_data_writer_header_counts_only_bonds_inside_the_selection(tmp_path):
+    from mdinterface.io.lammpswriter import DATAWriter
+    universe = _kept().to_universe()
+    universe.dimensions = [30, 30, 30, 90, 90, 90]
+    path = tmp_path / "cut.data"
+    with DATAWriter(str(path)) as writer:
+        writer.write(universe.atoms[:3])
+    written = mda.Universe(str(path), format="DATA")
+    assert f" {len(written.bonds)}  bonds\n" in path.read_text() and len(written.bonds) == 1
+
+
+def test_data_writer_without_charges_labels_rows_molecular(tmp_path):
+    from mdinterface.io.lammpswriter import DATAWriter
+    universe = _kept().to_universe(charges=False)
+    universe.dimensions = [30, 30, 30, 90, 90, 90]
+    path = tmp_path / "nocharge.data"
+    with DATAWriter(str(path)) as writer:
+        writer.write(universe.atoms)
+    assert "Atoms # molecular\n" in path.read_text()

@@ -27,6 +27,7 @@ class TestRunLigParGenFailures:
         monkeypatch.setattr("mdinterface.externals.ligpargen.shutil.which", lambda name: f"/usr/bin/{name}")
         monkeypatch.setattr("mdinterface.config.load_config", lambda: None)
         monkeypatch.delenv("BOSSdir", raising=False)
+        monkeypatch.delenv("BOSS_CONTAINER", raising=False)
         monkeypatch.setenv("MDINT_CONFIG_DIR", str(tmp_path))
 
         with pytest.raises(LigParGenError, match="BOSSdir is not configured") as error:

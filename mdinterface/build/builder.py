@@ -639,7 +639,8 @@ class SimCell:
         if self._universe is None:
             raise RuntimeError("Call build() before write_gromacs().")
 
-        species = _prepare_species(self._all_species, self._universe)
+        species, universe = self._gromacs_molecules()
+        species = _prepare_species(species, universe)
 
         import os
         os.makedirs(outdir, exist_ok=True)
@@ -664,9 +665,32 @@ class SimCell:
 
         # -- system topology (.top) ----------------------------------------
         top_file = os.path.join(outdir, f"{prefix}.top")
-        write_gromacs_top(self._universe, itp_basenames,
+        write_gromacs_top(universe, itp_basenames,
                           filename=top_file, system_name=system_name, species=species)
         logger.info("  >> System topology:  %s", top_file)
+
+    def _gromacs_molecules(self):
+        """Species and universe for GROMACS: each slab layer is one molecule of its tiled slab."""
+        if getattr(self, "_layer_residues", None) is None:
+            return self._all_species, self._universe
+        layers = [layer for layer, _ in self._layer_residues if isinstance(layer, SlabCompartment)]
+        species = [sp for sp in self._all_species if not any(sp is layer.species for layer in self._layers
+                                                               if isinstance(layer, SlabCompartment))]
+        shared = Counter(layer.species.resname for layer in layers)
+        slab_layers = [layer for layer in self._layers if isinstance(layer, SlabCompartment)]
+        universe = self._universe.copy()
+        resnames = universe.residues.resnames.copy()
+        start = 0
+        for layer, count in self._layer_residues:
+            if isinstance(layer, SlabCompartment):
+                slab = layer._slab.copy()
+                if shared[slab.resname] > 1:
+                    slab.resname = f"{slab.resname}_s{next(i for i, other in enumerate(slab_layers) if other is layer)}"
+                resnames[start:start + count] = slab.resname
+                species.append(slab)
+            start += count
+        universe.residues.resnames = resnames
+        return species, universe
 
     def to_ase(self) -> ase.Atoms:
         """
@@ -829,6 +853,7 @@ class SimCell:
         zdim = 0.0
         first_layer_zdim = 0.0
         n_layers = len(self._layers)
+        self._layer_residues = []
 
         for ii, layer in enumerate(self._layers):
             tag = f"[{ii + 1}/{n_layers}]"
@@ -838,6 +863,9 @@ class SimCell:
                 log_subheader(logger, f"Layer {tag}")
                 logger.info("  >> %s: %s,  %d layer(s)", layer.label, name, layer.nlayers)
                 slab_u = layer.build(xsize, ysize, layered=layered, do_match=do_match)
+                if slab_u is None:
+                    continue
+                self._layer_residues.append((layer, len(slab_u.residues)))
                 zdim_before = zdim
                 system, zdim = add_component(system, slab_u, zdim, padding=padding)
                 sx, sy, sz = slab_u.dimensions[:3]
@@ -861,6 +889,7 @@ class SimCell:
                     logger.info("  >> density: %.2f g/cm³", layer.density)
                 solv_box = layer.build(xsize, ysize)
                 if solv_box is not None:
+                    self._layer_residues.append((layer, len(solv_box.residues)))
                     zdim_before = zdim
                     system, zdim = add_component(system, solv_box, zdim, padding=padding)
                     layer_zdim = zdim - zdim_before
@@ -977,20 +1006,21 @@ class SimCell:
         Permute atomic coordinates so that the stacking direction is *stack_axis*.
 
         Assembly always builds along Z.  This method applies a lossless
-        coordinate permutation and updates the cell dimensions accordingly:
+        rotation, which keeps the handedness of chiral molecules, and updates
+        the cell dimensions accordingly:
 
-        - ``"x"`` : (x, y, z) → (z, y, x)  |  cell [zdim, ysize, xsize]
-        - ``"y"`` : (x, y, z) → (x, z, y)  |  cell [xsize, zdim, ysize]
+        - ``"x"`` : (x, y, z) → (z, y, xsize - x)  |  cell [zdim, ysize, xsize]
+        - ``"y"`` : (x, y, z) → (x, z, ysize - y)  |  cell [xsize, zdim, ysize]
 
         Returns the updated (system, new_xsize, new_ysize).
         """
         pos = system.atoms.positions
         if stack_axis == "x":
-            system.atoms.positions = pos[:, [2, 1, 0]]
+            system.atoms.positions = np.column_stack([pos[:, 2], pos[:, 1], xsize - pos[:, 0]])
             system.dimensions = [zdim, ysize, xsize, 90, 90, 90]
             new_xsize, new_ysize = zdim, ysize
         else:  # "y"
-            system.atoms.positions = pos[:, [0, 2, 1]]
+            system.atoms.positions = np.column_stack([pos[:, 0], pos[:, 2], ysize - pos[:, 1]])
             system.dimensions = [xsize, zdim, ysize, 90, 90, 90]
             new_xsize, new_ysize = xsize, zdim
         logger.info("  >> axis permuted Z -> %s", stack_axis.upper())

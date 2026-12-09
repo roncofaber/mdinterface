@@ -4,10 +4,11 @@
 import logging
 import pytest
 import numpy as np
+import MDAnalysis as mda
 
 from mdinterface import SimCell, Specie
 from mdinterface.utils.logger import set_verbosity
-from mdinterface.database import Water, Ion
+from mdinterface.database import Water, Ion, Metal111
 from mdinterface.build.compartment import SlabCompartment, SolventCompartment, VacuumCompartment
 
 
@@ -532,3 +533,23 @@ def test_prebuilt_layer_smaller_than_the_requested_cell_is_not_tiled():
     cell.build(padding=0)
     assert len(cell.universe.atoms) == len(specie.atoms)
     assert np.allclose(cell.universe.dimensions[:2], 29.9)
+
+
+@pytest.mark.parametrize("axis", ["x", "y"])
+def test_stack_axis_rotates_without_mirroring(axis):
+    universe = mda.Universe.empty(4, trajectory=True)
+    universe.atoms.positions = [[1, 1, 1], [3, 1, 1], [1, 4, 1], [1, 1, 6]]
+    handedness = lambda p: np.linalg.det(p[1:] - p[0])
+    before = handedness(universe.atoms.positions)
+    universe, *_ = SimCell._apply_stack_axis(universe, 10.0, 12.0, 20.0, axis)
+    positions = universe.atoms.positions
+    assert np.sign(handedness(positions)) == np.sign(before)
+    assert (positions >= 0).all() and (positions <= universe.dimensions[:3]).all()
+
+
+def test_slab_with_zero_layers_is_skipped():
+    cell = SimCell([10, 10], verbose=False)
+    cell.add_slab(Metal111("Au"), nlayers=0)
+    cell.add_slab(Metal111("Au"), nlayers=1)
+    cell.build()
+    assert len(cell.universe.atoms) > 0

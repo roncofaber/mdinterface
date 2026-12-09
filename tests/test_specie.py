@@ -458,3 +458,9 @@ def test_multiharmonic_file_without_dihedral_rows_gets_five_term_zero_dihedrals(
     path.write_text(text[:start] + text[end:])
     specie = Specie(lammps_data=path, pbc=True)
     assert specie._dtype and all(len(t.values) == 5 and t.values[4] is not None for t in specie._dtype)
+
+
+def test_tab_separated_header_keeps_unused_declared_types(tmp_path):
+    path = tmp_path / "tabs.data"
+    path.write_text(KEEP_IDS.read_text().replace("7 bond types", "7\tbond types"))
+    assert len(Specie(lammps_data=path, pbc=True)._kept_types["bonds"]) == 7

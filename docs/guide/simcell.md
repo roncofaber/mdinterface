@@ -182,7 +182,7 @@ simbox.add_solvent(
 | `solute_pos` | Placement region: `None`, `"center"`, or a `Region` instance. `"left"`/`"right"` strings are deprecated - pass an equivalent `Box` instead (e.g. `Box.from_bounds(...)`) |
 | `regions` | List of `FilledRegion` (from `SomeRegion(...).fill(...)`) for spatially heterogeneous sub-regions within the layer |
 | `seed` | RNG seed for the whole layer (random regions, `conmodel` positions and PACKMOL), for reproducible coordinates |
-| `dilate` | Expand the PACKMOL box by this fraction to help convergence |
+| `dilate` | Expand the PACKMOL box by this fraction to help convergence; densities and concentrations still count molecules for the undilated box |
 | `packmol_tolerance` | PACKMOL distance tolerance in Angstroms (default 2.0) |
 
 ### `add_vacuum(zdim)`
@@ -212,13 +212,13 @@ Starting in 2.0.0, `center=True` places the first layer at the box midpoint. In 
 
 ### Stacking axis
 
-By default the system is assembled along Z. Use `stack_axis` to permute coordinates at the end:
+By default the system is assembled along Z. Use `stack_axis` to rotate coordinates at the end:
 
 ```python
 simbox.build(stack_axis="x")   # stacking direction becomes X
 ```
 
-This is a coordinate permutation applied after assembly, but the build process itself always runs along Z.
+This is a rotation applied after assembly, so chiral molecules keep their handedness: `"x"` maps (x, y, z) to (z, y, xsize - x) and `"y"` maps it to (x, z, ysize - y). The build process itself always runs along Z.
 
 ## Output
 
@@ -257,7 +257,7 @@ LAMMPS data files label each section with a style comment that describes its par
 `write_gromacs()` produces these files in the directory of your choice:
 
 - `{prefix}.gro` - atomic coordinates and box vectors, with standard GRO precision (0.001 nm).
-- `{resname}.itp` - per-species molecule definitions, bonded terms, and explicit 1-4 pairs derived from shortest bond-graph distances.
+- `{resname}.itp` - per-species molecule definitions, bonded terms, and explicit 1-4 pairs derived from shortest bond-graph distances. Each slab or prebuilt layer is one molecule of its tiled slab, named `{resname}_s{i}` when several slab layers share a species name. Atom names are element symbols, as in the `.gro` file.
 - `{prefix}.top` - shared atom types before all molecule includes, OPLS defaults, and consecutive molecule counts matching the GRO coordinate order.
 
 ```python
