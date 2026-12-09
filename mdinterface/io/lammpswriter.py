@@ -10,12 +10,13 @@ force-field coefficient block for direct use with LAMMPS ``include``.
 
 import io
 import logging
-from typing import Dict, List, Optional, TextIO, Any
+from typing import Optional, TextIO
 import numpy as np
 
 logger = logging.getLogger(__name__)
 
 from MDAnalysis.lib import util, mdamath
+from mdinterface.io.typemap import TypeMap
 from MDAnalysis.core.groups import requires
 from MDAnalysis.exceptions import NoDataError
 from MDAnalysis.coordinates import base
@@ -24,16 +25,6 @@ import MDAnalysis as mda
 
 btype_sections = {'bond':'Bonds', 'angle':'Angles',
                   'dihedral':'Dihedrals', 'improper':'Impropers'}
-
-
-def _renumber_bonded_types(raw_types):
-    """
-    Map raw per-item bond/angle/dihedral/improper type ids -- which may be
-    sparse or non-contiguous (e.g. when a Specie template is reused across
-    several layers) -- to a contiguous 1..N range ordered by numeric value.
-    """
-    unique_sorted = sorted({int(t) for t in raw_types})
-    return {t: i + 1 for i, t in enumerate(unique_sorted)}
 
 
 class DATAWriter(base.WriterBase):
@@ -66,7 +57,7 @@ class DATAWriter(base.WriterBase):
     """
     format = 'DATA'
 
-    def __init__(self, filename, convert_units=True, **kwargs):
+    def __init__(self, filename, convert_units=True, type_map=None, **kwargs):
         """Set up a DATAWriter
 
         Parameters
@@ -75,8 +66,11 @@ class DATAWriter(base.WriterBase):
             output filename
         convert_units : bool, optional
             units are converted to the MDAnalysis base format; [``True``]
+        type_map : TypeMap, optional
+            Output type IDs; defaults to :meth:`TypeMap.from_universe`.
         """
         self.filename = util.filename(filename, ext='data', keep=True)
+        self.type_map = type_map
 
         self.convert_units = convert_units
 
@@ -100,9 +94,8 @@ class DATAWriter(base.WriterBase):
         indices = atoms.indices + 1
         i_l = len(str(indices.max()))
         
-        unique_types, types = np.unique(atoms.types, return_inverse=True)
-        types += 1
-        t_l = len(str(len(unique_types)))
+        types = np.array([self.type_map.ids["atoms"][t] for t in atoms.types])
+        t_l = len(str(len(self.type_map.types["atoms"])))
 
         moltags = atoms.resindices
         m_l = len(str(moltags.max()))+1
@@ -151,34 +144,27 @@ class DATAWriter(base.WriterBase):
         self.f.write('Masses\n')
         self.f.write('\n')
         
-        for cc, atype in enumerate(np.unique(atoms.types)):
-            
-            # search entire universe for mass info, not just writing selection
-            masses = set(atoms.select_atoms('type {}'.format(atype)).masses)
-            
-            if len(masses) == 0:   
-                mass = 1.0  
-            else:
-                mass = masses.pop()
-                
-            if masses:
+        keys = {}
+        for key, out_id in self.type_map.ids["atoms"].items():
+            keys.setdefault(out_id, []).append(key)
+        types = np.array([self.type_map.ids["atoms"][t] for t in atoms.types])
+        for out_id, output in sorted(self.type_map.types["atoms"].items()):
+            masses = set(atoms.masses[types == out_id])
+            if len(masses) > 1:
                 raise ValueError('LAMMPS DATAWriter: to write data file, '+
                         'atoms with same type must have same mass')
-        
-        
-            self.f.write('{:>3d} {:> 8.3f}   # {}\n'.format(cc+1, mass, atype))
+            mass = masses.pop() if masses else getattr(output.type, "mass", None) or 1.0
+            label = min(keys[out_id]) if out_id in keys else output.type.extended_label
+            self.f.write('{:>3d} {:> 8.3f}   # {}\n'.format(out_id, mass, label))
 
     def _write_bonds(self, bonds):
         self.f.write('\n')
         self.f.write('{}\n'.format(btype_sections[bonds.btype]))
         self.f.write('\n')
-        try:
-            remap = _renumber_bonded_types(bond.type for bond in bonds)
-        except (TypeError, ValueError):
-            remap = None
+        remap = self.type_map.ids[btype_sections[bonds.btype].lower()]
         for bond, i in zip(bonds, range(1, len(bonds)+1)):
             try:
-                btype_id = remap[int(bond.type)] if remap is not None else int(bond.type)
+                btype_id = remap[int(bond.type)]
                 self.f.write('{:d} {:d} '.format(i, btype_id)+\
                         ' '.join((bond.atoms.indices + 1).astype(str))+'\n')
             except TypeError:
@@ -240,6 +226,8 @@ class DATAWriter(base.WriterBase):
 
         # make sure to use atoms (Issue 46)
         atoms = selection.atoms
+        if self.type_map is None:
+            self.type_map = TypeMap.from_universe(u)
 
         # check that types can be converted to ints if they aren't ints already
         # try:
@@ -260,6 +248,7 @@ class DATAWriter(base.WriterBase):
             attrs = [('bond', 'bonds'), ('angle', 'angles'),
                 ('dihedral', 'dihedrals'), ('improper', 'impropers')]
 
+            counted = []
             for btype, attr_name in attrs if atom_style == "full" else []:
                 try:
                     features[btype] = atoms.__getattribute__(attr_name)
@@ -267,17 +256,19 @@ class DATAWriter(base.WriterBase):
                                                         attr_name))
                     features[btype] = features[btype].atomgroup_intersection(
                                         atoms, strict=True)
+                    counted.append(btype)
                 except AttributeError:
-                    pass
+                    if self.type_map.types[attr_name]:
+                        self.f.write('{:>12d}  {}\n'.format(0, attr_name))
+                        counted.append(btype)
 
             self.f.write('\n')
             
-            ntypes = len(set(atoms.types))
-            self.f.write('{:>12d}  atom types\n'.format(ntypes))
+            self.f.write('{:>12d}  atom types\n'.format(len(self.type_map.types["atoms"])))
 
-            for btype, attr in features.items():
-                self.f.write('{:>12d}  {} types\n'.format(len(attr.types()),
-                                                          btype))
+            for btype in counted:
+                self.f.write('{:>12d}  {} types\n'.format(
+                    len(self.type_map.types[btype + "s"]), btype))
 
             self._write_dimensions(atoms.dimensions)
 
@@ -294,67 +285,35 @@ class DATAWriter(base.WriterBase):
 
 def write_lammps_coefficients(
     system: mda.Universe,
-    sorted_attributes: Dict[str, List[Any]],
+    type_map: TypeMap,
     fout: Optional[TextIO] = None,
     fname: str = "coefficients.lammps"
 ) -> None:
     """
-    Write LAMMPS force field coefficients to a file.
+    Write LAMMPS pair, bond, angle, dihedral and improper coefficients.
 
-    This function writes pair, bond, angle, dihedral, and improper coefficients
-    in LAMMPS format. It's designed to be used with SimCell systems that
-    contain force field parameters.
-
-    Parameters:
-    -----------
+    Parameters
+    ----------
     system : MDAnalysis.Universe
-        The system containing atoms and topology for which coefficients are written
-    sorted_attributes : dict
-        Dictionary containing sorted attributes from SimCell.get_sorted_attribute():
-        - "atoms": sorted atom types
-        - "bonds": sorted bond types
-        - "angles": sorted angle types
-        - "dihedrals": sorted dihedral types
-        - "impropers": sorted improper types
+        The system whose types are written.
+    type_map : TypeMap
+        Output type IDs and the type objects holding their parameters, from
+        :func:`~mdinterface.io.typemap.build_type_map`.
     fout : file object, optional
-        Open file object to write to. If None, creates new file with `fname`
+        Open file to write to. If None, creates a new file named `fname`.
     fname : str, optional
-        Filename to create if `fout` is None. Default: "coefficients.lammps"
-
-    Returns:
-    --------
-    None
-
-    Examples:
-    ---------
-    # Basic usage with SimCell
-    sorted_attrs = {
-        "atoms": simbox.get_sorted_attribute("atoms"),
-        "bonds": simbox.get_sorted_attribute("bonds"),
-        "angles": simbox.get_sorted_attribute("angles"),
-        "dihedrals": simbox.get_sorted_attribute("dihedrals"),
-        "impropers": simbox.get_sorted_attribute("impropers")
-    }
-    write_lammps_coefficients(system, sorted_attrs, fname="my_coeffs.lammps")
-
-    # Writing to an existing file object
-    with open("data.lammps", "w") as f:
-        write_lammps_coefficients(system, sorted_attrs, fout=f)
+        Filename to create if `fout` is None. Default: "coefficients.lammps".
     """
-
     remember_to_close = False
     if fout is None:
         fout = open(fname, "w")
         remember_to_close = True
 
-    present_types = list(np.unique(system.atoms.types))
+    def entries(kind):
+        return [(out_id, output.type) for out_id, output in sorted(type_map.types[kind].items())]
+
     pair_rows = []
-    written = set()
-    for atom in sorted_attributes.get("atoms", []):
-        if atom.extended_label not in present_types or atom.extended_label in written:
-            continue
-        written.add(atom.extended_label)
-        idx = present_types.index(atom.extended_label) + 1
+    for idx, atom in entries("atoms"):
         eps = atom.eps if atom.eps is not None else 0
         sig = atom.sig if atom.sig is not None else 0
         pair_rows.append("{:>5}    {:>12.8f}    {:>12.8f}  # {}\n".format(
@@ -362,7 +321,7 @@ def write_lammps_coefficients(
     _write_section(fout, "Pair Coeffs # lj/cut", pair_rows)
 
     bond_rows = []
-    for bond, idx in _present(sorted_attributes, "bonds", system):
+    for idx, bond in entries("bonds"):
         kr = bond.kr if bond.kr is not None else 0
         r0 = bond.r0 if bond.r0 is not None else 0
         btype = "{}-{}".format(*bond.symbols)
@@ -371,7 +330,7 @@ def write_lammps_coefficients(
     _write_section(fout, "Bond Coeffs # harmonic", bond_rows)
 
     angle_rows = []
-    for angle, idx in _present(sorted_attributes, "angles", system):
+    for idx, angle in entries("angles"):
         kr = angle.kr if angle.kr is not None else 0
         theta0 = angle.theta0 if angle.theta0 is not None else 0
         atype = "{}-{}-{}".format(*angle.symbols)
@@ -381,7 +340,7 @@ def write_lammps_coefficients(
 
     dihedral_rows = []
     terms = set()
-    for dihedral, idx in _present(sorted_attributes, "dihedrals", system):
+    for idx, dihedral in entries("dihedrals"):
         buffer = io.StringIO()
         dihedral.write(buffer, idx=idx)
         dihedral_rows.append(buffer.getvalue())
@@ -393,7 +352,7 @@ def write_lammps_coefficients(
     _write_section(fout, "Dihedral Coeffs" + dihedral_style, dihedral_rows)
 
     improper_rows = []
-    for improper, idx in _present(sorted_attributes, "impropers", system):
+    for idx, improper in entries("impropers"):
         atype = "{}-{}-{}-{}".format(*improper.symbols)
         value = "{:>7.4f}    {:>2d}    {:>2d}".format(*improper.values)
         improper_rows.append("{:>5}    {}  #  {:<2} | {}\n".format(idx, value, atype, improper.resname))
@@ -408,18 +367,3 @@ def _write_section(fout, header, rows):
         fout.write(f"{header}\n\n")
         fout.writelines(rows)
         fout.write("\n")
-
-
-def _present(sorted_attributes, name, system):
-    """Yield (parameter, LAMMPS type ID) for each parameter type present in *system*."""
-    try:
-        group = getattr(system, name)
-    except (AttributeError, NoDataError):
-        return
-    remap = _renumber_bonded_types(group.types()) if len(group) else {}
-    written = set()
-    for parameter in sorted_attributes.get(name, []):
-        if int(parameter.id) not in remap or parameter.id in written:
-            continue
-        written.add(parameter.id)
-        yield parameter, remap[int(parameter.id)]

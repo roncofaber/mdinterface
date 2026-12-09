@@ -1,0 +1,126 @@
+"""Output type numbering: kept LAMMPS type IDs and the default order."""
+
+from pathlib import Path
+
+import MDAnalysis as mda
+import numpy as np
+import pytest
+from ase import Atoms
+
+from mdinterface import SimCell, Specie
+from mdinterface.core.topology import Atom
+from mdinterface.database import Water
+from mdinterface.io.typemap import TypeMap, build_type_map
+
+KEEP_IDS = Path(__file__).parent / "data" / "lammps" / "keep_ids.data"
+KINDS = ("bonds", "angles", "dihedrals", "impropers")
+
+
+def _kept(**kwargs):
+    specie = Specie(lammps_data=KEEP_IDS, **kwargs)
+    specie.atoms.set_cell([30, 30, 30])
+    specie.atoms.pbc = True
+    return specie
+
+
+def _write(tmp_path, *species, name="out.data", **kwargs):
+    cell = SimCell([30, 30], verbose=False)
+    for specie in species:
+        cell.add_prebuilt(specie)
+    cell.build(padding=0)
+    path = tmp_path / name
+    cell.write_lammps(str(path), **kwargs)
+    return path
+
+
+def _sections(path):
+    """{section title: {type id: [values]}} for the Masses and Coeffs sections."""
+    sections, current = {}, None
+    for line in Path(path).read_text().splitlines():
+        body = line.split("#")[0].strip()
+        if not body:
+            continue
+        if body[0].isalpha():
+            current = body if body == "Masses" or body.endswith("Coeffs") else None
+            if current:
+                sections[current] = {}
+        elif current:
+            fields = body.split()
+            sections[current][int(fields[0])] = [float(x) for x in fields[1:]]
+    return sections
+
+
+def _interaction_types(universe, kind):
+    return {tuple(item.indices): int(item.type) for item in getattr(universe, kind)}
+
+
+def test_round_trip_keeps_every_type_id(tmp_path):
+    out = _write(tmp_path, _kept())
+    source = mda.Universe(str(KEEP_IDS), format="DATA")
+    written = mda.Universe(str(out), format="DATA")
+    np.testing.assert_array_equal(written.atoms.types, source.atoms.types)
+    for kind in KINDS:
+        assert _interaction_types(written, kind) == _interaction_types(source, kind), kind
+    expected, actual = _sections(KEEP_IDS), _sections(out)
+    for title in ("Masses", "Bond Coeffs", "Angle Coeffs", "Dihedral Coeffs", "Improper Coeffs"):
+        assert actual[title].keys() == expected[title].keys(), title
+        for type_id, values in expected[title].items():
+            np.testing.assert_allclose(actual[title][type_id], values, err_msg=f"{title} {type_id}")
+    for type_id, values in expected["Pair Coeffs"].items():
+        np.testing.assert_allclose(actual["Pair Coeffs"][type_id], values[:2])
+
+
+def test_kept_slab_copies_share_ids(tmp_path):
+    specie = _kept()
+    written = mda.Universe(str(_write(tmp_path, specie, specie)), format="DATA")
+    half = len(written.atoms) // 2
+    np.testing.assert_array_equal(written.atoms.types[:half], written.atoms.types[half:])
+    assert len(set(written.atoms.types)) == 11
+
+
+def test_database_types_follow_kept_ids(tmp_path):
+    water = Water()
+    water.atoms.set_cell([30, 30, 5])
+    water.atoms.pbc = True
+    written = mda.Universe(str(_write(tmp_path, _kept(), water)), format="DATA")
+    water_atoms = written.atoms[-3:]
+    assert sorted(set(water_atoms.types.astype(int))) == [12, 13]
+    assert {int(t) for t in water_atoms.bonds.types()} == {8}
+    assert {int(t) for t in water_atoms.angles.types()} == {5}
+    source = mda.Universe(str(KEEP_IDS), format="DATA")
+    np.testing.assert_array_equal(written.atoms.types[:len(source.atoms)], source.atoms.types)
+
+
+def test_atomic_style_keeps_atom_ids(tmp_path):
+    out = _write(tmp_path, _kept(), atom_style="atomic", write_coeff=False)
+    written = mda.Universe(str(out), format="DATA", atom_style="id type x y z")
+    source = mda.Universe(str(KEEP_IDS), format="DATA")
+    np.testing.assert_array_equal(written.atoms.types, source.atoms.types)
+    assert "Bonds" not in out.read_text()
+
+
+def _single_type_specie(name, eps, source_id=1):
+    atoms = Atoms("C", positions=[[1, 1, 1]], cell=[30, 30, 30], pbc=True)
+    atom = Atom("C", label="C_000", eps=eps, sig=3.5, mass=12.011, source_id=source_id)
+    return Specie(atoms, atom_types=[atom], charges=[0.0], name=name, keep_ids=True)
+
+
+def test_conflicting_kept_ids_raise(tmp_path):
+    with pytest.raises(ValueError, match="atoms type 1"):
+        _write(tmp_path, _single_type_specie("CA", 0.07), _single_type_specie("CB", 0.10))
+
+
+def test_hole_in_kept_ids_raises(tmp_path):
+    with pytest.raises(ValueError, match="missing.*2"):
+        _write(tmp_path, _single_type_specie("CA", 0.07), _single_type_specie("CB", 0.10, source_id=3))
+
+
+def test_without_kept_ids_matches_legacy_order():
+    water = Water()
+    water.atoms.set_cell([30, 30, 5])
+    water.atoms.pbc = True
+    cell = SimCell([30, 30], verbose=False)
+    cell.add_prebuilt(water)
+    cell.add_prebuilt(_kept(keep_ids=False))
+    cell.build(padding=0)
+    assert build_type_map(cell._all_species, cell.universe).ids == TypeMap.from_universe(cell.universe).ids

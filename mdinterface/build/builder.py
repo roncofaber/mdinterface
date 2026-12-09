@@ -18,6 +18,7 @@ from typing import List, Optional, Union, Tuple, Any
 
 from mdinterface.utils.auxiliary import find_smallest_missing, label_to_element
 from mdinterface.io.lammpswriter import DATAWriter, write_lammps_coefficients
+from mdinterface.io.typemap import build_type_map
 from mdinterface.io.gromacswriter import write_gromacs_itp, write_gromacs_top, _prepare_species
 from mdinterface.build.box import make_interface_slab, add_component
 from mdinterface.build.regions import FilledRegion
@@ -530,17 +531,15 @@ class SimCell:
                 except Exception:
                     pass
 
-        with DATAWriter(filename) as dt:
+        type_map = build_type_map(self._all_species, system)
+        if not write_coeff or atom_style == "atomic":
+            for kind in ("bonds", "angles", "dihedrals", "impropers"):
+                type_map.ids[kind], type_map.types[kind] = {}, {}
+
+        with DATAWriter(filename, type_map=type_map) as dt:
             dt.write(system.atoms, atom_style=atom_style)
 
         if write_coeff:
-            sorted_attrs = {
-                "atoms":     self.get_sorted_attribute("atoms"),
-                "bonds":     self.get_sorted_attribute("bonds"),
-                "angles":    self.get_sorted_attribute("angles"),
-                "dihedrals": self.get_sorted_attribute("dihedrals"),
-                "impropers": self.get_sorted_attribute("impropers"),
-            }
             temp_file = None
             try:
                 with tempfile.NamedTemporaryFile(mode="w", prefix=".mdinterface-", suffix=".lammps",
@@ -549,7 +548,7 @@ class SimCell:
                     with open(filename, "r") as ffile:
                         for fl in ffile:
                             if fl.startswith("Atoms"):
-                                write_lammps_coefficients(system, sorted_attrs, fout=tfile)
+                                write_lammps_coefficients(system, type_map, fout=tfile)
                             tfile.write(fl)
                 shutil.copymode(filename, temp_file)
                 temp_file.replace(filename)
@@ -1043,22 +1042,3 @@ class SimCell:
             n_species, len(atom_types), len(nitems["_btype"]),
             len(nitems["_atype"]), len(nitems["_dtype"]), len(nitems["_itype"]),
         )
-
-    def get_sorted_attribute(self, attribute: str) -> list:
-        attr_map = {
-            "bonds":     "_btype",
-            "angles":    "_atype",
-            "dihedrals": "_dtype",
-            "impropers": "_itype",
-            "atoms":     "_stype",
-        }
-        key = attr_map.get(attribute.lower(), attribute)
-
-        indexes = []
-        attributes = []
-        for specie in self._all_species:
-            for attr in specie.__getattribute__(key):
-                indexes.append(attr.id)
-                attributes.append(attr)
-
-        return [attributes[ii] for ii in np.argsort(indexes)]

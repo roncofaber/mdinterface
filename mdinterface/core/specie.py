@@ -504,6 +504,11 @@ class Specie(object):
     def _update_topology_indexing(self):
         formula = self.atoms.get_chemical_formula()
         
+        for declared in getattr(self, "_kept_types", {}).values():
+            for attr in declared.values():
+                attr.set_formula(formula)
+                attr.set_resname(self.resname)
+
         for attributes in ["_btype", "_atype", "_dtype", "_itype", "_stype"]:
             attr_type = []
             for attr in self.__getattribute__(attributes):

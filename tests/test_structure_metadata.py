@@ -120,6 +120,7 @@ def test_mixed_electrode_electrolyte_export(tmp_path, monkeypatch):
 def test_torsion_export_matches_coefficients_and_metadata(tmp_path):
     from mdinterface.core.topology import Atom, Dihedral, Improper
     from mdinterface.io.lammpswriter import write_lammps_coefficients
+    from mdinterface.io.typemap import OutputType, TypeMap
 
     universe = mda.Universe.empty(4, n_residues=1, atom_resindex=[0]*4, trajectory=True)
     for name, values in {'types': ['C_TEST']*4, 'elements': ['C']*4, 'masses': [12.011]*4,
@@ -142,8 +143,10 @@ def test_torsion_export_matches_coefficients_and_metadata(tmp_path):
         writer.write(universe.atoms)
     with path.open('a') as output:
         output.write('\n')
-        write_lammps_coefficients(universe, {'atoms': [atom],
-                                           'dihedrals': [dihedral], 'impropers': [improper]}, fout=output)
+        type_map = TypeMap.from_universe(universe)
+        for kind, item in (('atoms', atom), ('dihedrals', dihedral), ('impropers', improper)):
+            type_map.types[kind][1] = OutputType(item, None, ('TEST',), True)
+        write_lammps_coefficients(universe, type_map, fout=output)
     result = lammps_metadata(path, universe, 'full', 'test')
     exported = mda.Universe(str(path), format='DATA')
     for name, section, expected in [('dihedrals', 'Dihedral Coeffs', [1, 2, 3, 4]),
