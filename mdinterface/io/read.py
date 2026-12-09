@@ -47,8 +47,8 @@ _IGNORED_SECTIONS = {"velocities", "atom type labels", "bond type labels", "angl
 
 _STYLES = {
     "atoms": ("full", "atomic"),
-    "pair_coeff": ("lj/cut",),
-    "pairij_coeff": ("lj/cut",),
+    "pair_coeff": ("lj/cut", "lj/charmm"),
+    "pairij_coeff": ("lj/cut", "lj/charmm"),
     "bond_coeff": ("harmonic",),
     "angle_coeff": ("harmonic",),
     "dihedral_coeff": ("opls", "multi/harmonic"),
@@ -111,7 +111,7 @@ def _check_style(key, style):
         return
     name = style.split()[0]
     allowed = _STYLES[key]
-    supported = name.startswith(allowed[0]) if key in ("pair_coeff", "pairij_coeff") else name in allowed
+    supported = name.startswith(allowed) if key in ("pair_coeff", "pairij_coeff") else name in allowed
     if not supported:
         raise ValueError(
             f"Unsupported LAMMPS {_section_name(key)} style {style!r}; "
@@ -160,6 +160,8 @@ def _coefficient_table(sections, key, parse, ids=1):
     table = {}
     style = (sections[key][0] or "").split()
     counts = _STYLE_VALUE_COUNTS.get((key, style[0] if style else None), _VALUE_COUNTS[key])
+    if key in ("pair_coeff", "pairij_coeff") and style and style[0].startswith("lj/charmm"):
+        counts = (2, 4)
     for row in sections[key][1]:
         values = row[ids:]
         if len(values) not in counts:
@@ -184,9 +186,24 @@ def _parse_improper(values):
 def _pair_table(sections):
     if "pair_coeff" in sections and "pairij_coeff" in sections:
         raise ValueError("LAMMPS data file contains both Pair Coeffs and PairIJ Coeffs.")
-    if "pairij_coeff" not in sections:
-        return _coefficient_table(sections, "pair_coeff", lambda v: (float(v[0]), float(v[1])))
-    pairs = _coefficient_table(sections, "pairij_coeff", lambda v: (float(v[0]), float(v[1])), ids=2)
+    key = "pairij_coeff" if "pairij_coeff" in sections else "pair_coeff"
+    style = sections.get(key, (None, None))[0]
+    charmm = style is not None and style.split()[0].startswith("lj/charmm")
+    parse = (lambda v: (float(v[0]), float(v[1]), *map(float, v[2:4]))) if charmm else \
+        (lambda v: (float(v[0]), float(v[1])))
+    if charmm:
+        logger.warning(
+            "LAMMPS %s style %r: per-type LJ parameters are read, but lj/charmm mixes arithmetically "
+            "unless pair_modify sets geometric mixing, and the GROMACS export assumes geometric mixing.",
+            _section_name(key), style)
+    pairs = _coefficient_table(sections, key, parse, ids=2 if key == "pairij_coeff" else 1)
+    if charmm and pairs is not None:
+        if any(len(v) == 4 and not np.allclose(v[2:], v[:2], rtol=1e-6, atol=1e-8) for v in pairs.values()):
+            raise ValueError("LAMMPS lj/charmm pair coefficients have 1-4 parameters (eps14, sigma14) that "
+                             "differ from eps and sigma; mdinterface stores one LJ pair per type.")
+        pairs = {k: v[:2] for k, v in pairs.items()}
+    if key == "pair_coeff":
+        return pairs
     table = {i: value for (i, j), value in pairs.items() if i == j}
     cross = {(i, j): value for (i, j), value in pairs.items() if i != j}
     for i, j in cross:

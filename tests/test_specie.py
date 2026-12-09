@@ -227,6 +227,18 @@ def test_lammps_data_rejects_unsupported_content(tmp_path, old, new, match):
         Specie(lammps_data=path)
 
 
+def test_lammps_data_reads_charmm_pair_coeffs_with_matching_1_4_terms(tmp_path):
+    path = tmp_path / "butane.data"
+    path.write_text(BUTANE_DATA.replace("Pair Coeffs\n\n1 0.066 3.5\n",
+                                        "Pair Coeffs # lj/charmm/coul/long\n\n1 0.066 3.5 0.066 3.5\n"))
+    atom = Specie(lammps_data=path)._stype[0]
+    assert (atom.eps, atom.sig) == (0.066, 3.5)
+    path.write_text(BUTANE_DATA.replace("Pair Coeffs\n\n1 0.066 3.5\n",
+                                        "Pair Coeffs # lj/charmm/coul/long\n\n1 0.066 3.5 0.033 3.5\n"))
+    with pytest.raises(ValueError, match="1-4 parameters"):
+        Specie(lammps_data=path)
+
+
 def test_lammps_data_without_pair_coeffs_loads_unset(tmp_path, caplog, monkeypatch):
     monkeypatch.setattr(logging.getLogger("mdinterface"), "propagate", True)
     path, text = _water_data(tmp_path)
