@@ -12,6 +12,7 @@ import json
 import warnings
 from pathlib import Path
 import tempfile
+import shutil
 from collections import Counter
 from typing import List, Optional, Union, Tuple, Any
 
@@ -550,6 +551,7 @@ class SimCell:
                             if fl.startswith("Atoms"):
                                 write_lammps_coefficients(system, sorted_attrs, fout=tfile)
                             tfile.write(fl)
+                shutil.copymode(filename, temp_file)
                 temp_file.replace(filename)
             finally:
                 if temp_file is not None:

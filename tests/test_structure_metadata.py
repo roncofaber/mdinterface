@@ -1,7 +1,9 @@
 import hashlib
 import json
 import logging
+import os
 import shutil
+import stat
 
 import MDAnalysis as mda
 import numpy as np
@@ -69,6 +71,9 @@ def test_simcell_optional_metadata(tmp_path, monkeypatch, atomic):
         np.testing.assert_array_equal([atom["type_id"] for atom in result["atoms"]], exported.atoms.types.astype(int))
         assert len(result["topology"]["bonds"]) == 8
         assert result["coefficients"]["Bond Coeffs"]
+        umask = os.umask(0)
+        os.umask(umask)
+        assert stat.S_IMODE((tmp_path / "data.lammps").stat().st_mode) == 0o666 & ~umask
     before = (tmp_path / "data.lammps").read_bytes()
     with pytest.raises(FileExistsError): box.write_lammps("data.lammps", metadata="structure.json")
     assert (tmp_path / "data.lammps").read_bytes() == before

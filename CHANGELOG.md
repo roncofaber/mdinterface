@@ -4,6 +4,9 @@ All notable changes to mdinterface are documented here.
 
 ## [Unreleased]
 
+### Fixed
+- `SimCell.write_lammps()` with coefficients writes data files with the permissions set by the umask instead of `0600`, which hid them from group members on shared storage.
+
 ## [2.1.0] - 2026-12-01
 
 Requires Python 3.11 and makes solvent building reproducible and explicit: seeds cover PACKMOL, molecule counts are rounded and reported, and impossible requests raise instead of silently dropping molecules. Relaxation and MD work with any ASE calculator, and LAMMPS data files written by LAMMPS or mdinterface read back reliably.
