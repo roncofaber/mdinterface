@@ -7,6 +7,9 @@ All notable changes to mdinterface are documented here.
 ### Added
 - `Specie(lammps_data=...)` and `read_lammps_data_file()` read `lj/charmm` Pair Coeffs and PairIJ Coeffs, such as LAMMPS `write_data` output for `lj/charmm/coul/long`, when the 1-4 parameters equal eps and sigma, and raise `ValueError` when they differ.
 
+### Changed
+- The LigParGen error for a missing `BOSSdir` names a leftover pre-2.0 `BOSS_CONTAINER` config key, which is no longer read.
+
 ### Fixed
 - `SimCell.write_lammps()` with coefficients writes data files with the permissions set by the umask instead of `0600`, which hid them from group members on shared storage.
 

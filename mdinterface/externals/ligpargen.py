@@ -280,9 +280,11 @@ def run_ligpargen(system, charge=None, is_snippet=False):
     if not os.environ.get("BOSSdir"):
         mdint = os.environ.get("MDINT_CONFIG_DIR", "~/.config/mdinterface")
         config_file = os.path.join(os.path.expanduser(mdint), "config.ini")
+        legacy = ("; the BOSS_CONTAINER key is no longer read, rename it to BOSSdir"
+                  if os.environ.get("BOSS_CONTAINER") else "")
         raise LigParGenError(
             "BOSSdir is not configured. Export BOSSdir or set it under [settings] "
-            f"in {config_file}"
+            f"in {config_file}{legacy}"
         )
 
     # all ligpargen files go in a temp dir; kept on failure for inspection

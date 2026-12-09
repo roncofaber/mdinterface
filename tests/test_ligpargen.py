@@ -33,6 +33,11 @@ class TestRunLigParGenFailures:
             run_ligpargen(Atoms("NH3"))
 
         assert str(tmp_path / "config.ini") in str(error.value)
+        assert "BOSS_CONTAINER" not in str(error.value)
+
+        monkeypatch.setenv("BOSS_CONTAINER", "/path/to/boss.sif")
+        with pytest.raises(LigParGenError, match="BOSS_CONTAINER key is no longer read"):
+            run_ligpargen(Atoms("NH3"))
 
     def test_missing_openbabel_raises_actionable_error(self, monkeypatch):
         monkeypatch.setattr(
