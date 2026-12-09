@@ -239,7 +239,7 @@ def populate_box(
         logger.error("  >> PACKMOL failed; temporary files kept at: %s", tmpdir)
         raise
 
-def make_interface_slab(interface_uc, xsize, ysize, layers=1):
+def make_interface_slab(interface_uc, xsize, ysize, layers=1, center=True):
     """
     Tile a unit-cell Specie into a surface slab of the requested XY size.
 
@@ -257,6 +257,8 @@ def make_interface_slab(interface_uc, xsize, ysize, layers=1):
         Target Y dimension in Angstroms.
     layers : int, default 1
         Number of Z repetitions (i.e. atomic layers along the stacking axis).
+    center : bool, default True
+        Center the atoms in the cell; pass False to keep their positions.
 
     Returns
     -------
@@ -289,8 +291,8 @@ def make_interface_slab(interface_uc, xsize, ysize, layers=1):
     if layers > 1: # helps with indexing
         slab.repeat([1,1,layers])
     
-    slab.atoms.center()
-    # slab.atoms.rattle()
+    if center:
+        slab.atoms.center()
     
     return slab
 

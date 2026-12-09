@@ -5,7 +5,7 @@ import logging
 import pytest
 import numpy as np
 
-from mdinterface import SimCell
+from mdinterface import SimCell, Specie
 from mdinterface.utils.logger import set_verbosity
 from mdinterface.database import Water, Ion
 from mdinterface.build.compartment import SlabCompartment, SolventCompartment, VacuumCompartment
@@ -512,3 +512,12 @@ def test_rebuild_uses_requested_xysize():
     box.build(stack_axis="y")
     np.testing.assert_allclose(box.universe.dimensions, dimensions)
     assert len(box.universe.atoms) == n_atoms
+
+
+def test_prebuilt_layer_keeps_its_positions():
+    from pathlib import Path
+    specie = Specie(lammps_data=Path(__file__).parent / "data" / "lammps" / "keep_ids.data", pbc=True)
+    cell = SimCell([30, 30], verbose=False)
+    cell.add_prebuilt(specie)
+    cell.build(padding=0)
+    assert np.allclose(cell.universe.atoms.positions, specie.atoms.positions, atol=1e-4)

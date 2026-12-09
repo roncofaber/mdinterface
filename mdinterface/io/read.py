@@ -289,6 +289,19 @@ def _declared_types(type_counts, masses, pair_coeff, coeffs, atoms, interactions
     return {kind: dict(sorted(table.items())) for kind, table in declared.items()}
 
 
+def _box_origin(filename):
+    """The ``xlo ylo zlo`` corner of a LAMMPS data file's box."""
+    origin = {}
+    with open(filename) as fh:
+        for line in fh:
+            words = line.split("#")[0].split()
+            if len(words) == 4 and words[2:] in (["xlo", "xhi"], ["ylo", "yhi"], ["zlo", "zhi"]):
+                origin[words[2][0]] = float(words[0])
+            if len(origin) == 3 or words[:1] in (["Masses"], ["Atoms"]):
+                break
+    return np.array([origin.get(axis, 0.0) for axis in "xyz"])
+
+
 def read_lammps_data_file(filename, pbc=False, ato_start_idx=0, is_snippet=False):
     """
     Read a LAMMPS data file into ASE atoms and mdinterface topology objects.
@@ -311,7 +324,8 @@ def read_lammps_data_file(filename, pbc=False, ato_start_idx=0, is_snippet=False
     filename : str or path-like
         LAMMPS data file.
     pbc : bool, default False
-        Keep the periodic cell; otherwise the cell and periodicity are removed.
+        Keep the periodic cell, with positions measured from the box's lower
+        corner; otherwise the cell and periodicity are removed.
     ato_start_idx : int, default 0
         Offset added to atom indices in generated atom-type labels.
     is_snippet : bool, default False
@@ -341,7 +355,9 @@ def read_lammps_data_file(filename, pbc=False, ato_start_idx=0, is_snippet=False
         system = ase.io.lammpsdata.read_lammps_data(filename)
     except Exception as exc:
         raise ValueError(f"ASE could not read LAMMPS data file {filename}: {exc}") from exc
-    if not pbc:
+    if pbc:
+        system.translate(-_box_origin(filename))
+    else:
         system.set_pbc(False)
         system.set_cell(None)
 

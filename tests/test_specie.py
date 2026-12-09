@@ -411,3 +411,13 @@ def test_lammps_data_adds_missing_angles_and_dihedrals_with_zero_coefficients(tm
     assert len(specie.angles[0]) == 8
     assert [t.values for t in specie._dtype if t.source_id is None] == [[0.0, 0.0, 0.0, 0.0, None]]
     assert [list(t.values) for t in specie._atype if t.source_id is None] == [[0.0, 0.0]]
+
+
+def test_periodic_lammps_data_keeps_the_box_and_positions_from_its_origin(tmp_path):
+    import ase.io
+    path = tmp_path / "offset.data"
+    path.write_text(KEEP_IDS.read_text().replace("0 30 xlo xhi", "-10 20 xlo xhi"))
+    specie = Specie(lammps_data=path, pbc=True)
+    raw = ase.io.read(KEEP_IDS, format="lammps-data", atom_style="full").positions
+    assert np.allclose(specie.atoms.positions, raw + [10, 0, 0])
+    assert np.allclose(specie.atoms.cell.lengths(), 30) and specie.atoms.pbc.all()

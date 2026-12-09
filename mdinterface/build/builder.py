@@ -180,8 +180,11 @@ class SimCell:
         :meth:`~mdinterface.core.specie.Specie.update_positions`).  No XY
         tiling is performed; the species cell is used as-is.
 
-        Any pre-processing of the positions (centering, trimming, …) should
-        be done on the species before passing it here.
+        Positions are kept as they are in the species cell; unlike
+        :meth:`add_slab`, the layer is not centered. Read a periodic data
+        file with ``Specie(lammps_data=..., pbc=True)`` to keep its box and
+        positions. Any pre-processing (centering, trimming, …) should be done
+        on the species before passing it here.
 
         Parameters
         ----------
@@ -768,7 +771,7 @@ class SimCell:
             if not isinstance(layer, SlabCompartment):
                 continue
             tslab = make_interface_slab(
-                layer.species, xsize, ysize, layers=layer.nlayers
+                layer.species, xsize, ysize, layers=layer.nlayers, center=layer.label != "prebuilt"
             )
             layer._slab = tslab
             if tslab is None:
