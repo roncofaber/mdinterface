@@ -12,6 +12,7 @@ All notable changes to mdinterface are documented here.
 - `Specie(lammps_data=...)` keeps the file's atom, bond, angle, dihedral and improper type IDs by default, including unused types, and `SimCell.write_lammps()` writes them unchanged, so input scripts that select types by number keep working; pass `keep_ids=False` to merge identical types and renumber.
 - LAMMPS data, coefficient, GROMACS `.itp`, `.top` and `.gro` files name the mdinterface version and source commit in their title or header line, and `structure.json` adds `generator.commit`.
 - `SimCell.add_prebuilt()` keeps the layer's positions instead of centering it in its cell, and `Specie(lammps_data=..., pbc=True)` keeps the file's box with positions measured from its lower corner, so a periodic data file round-trips with its coordinates.
+- `SimCell.write_lammps()` writes atoms outside the box wrapped into it with image flags, as LAMMPS `write_data` does, so molecules read unwrapped from image flags round-trip; files whose atoms all lie in the box are unchanged.
 - `SimCell.write_lammps()` raises `ValueError` when kept type IDs of different species conflict or leave gaps.
 - `write_lammps()` metadata adds a `type_ids` key with each output type's source ID, species and use; `schema_version` stays 1.
 - `write_lammps_coefficients()` takes a `TypeMap` from `mdinterface.io.typemap.build_type_map()` instead of sorted type lists, and `SimCell.get_sorted_attribute()` is removed.

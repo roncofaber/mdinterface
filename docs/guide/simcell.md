@@ -43,7 +43,7 @@ Like `add_slab`, but skips XY tiling — the species positions are used exactly 
 simbox.add_prebuilt(relaxed_electrode, nlayers=1)
 ```
 
-The layer is not centered, so its positions in the species cell are kept. For a periodic LAMMPS data file, load it with `Specie(lammps_data="system.data", pbc=True)`: the species then keeps the file's box and its positions measured from the box's lower corner, and a single prebuilt layer writes the same coordinates back. Without `pbc=True`, the species is a molecule centered on its center of mass. Any centering or trimming should be done on the species before passing it here.
+The layer is not centered, so its positions in the species cell are kept. For a periodic LAMMPS data file, load it with `Specie(lammps_data="system.data", pbc=True)`: the species then keeps the file's box and its positions measured from the box's lower corner, and a single prebuilt layer writes the same coordinates back. The reader unwraps atoms with their image flags; `write_lammps()` wraps atoms outside the box back into it and writes their image flags, as LAMMPS `write_data` does. Without `pbc=True`, the species is a molecule centered on its center of mass. Any centering or trimming should be done on the species before passing it here.
 
 ### `add_solvent(solvent, zdim, ...)`
 

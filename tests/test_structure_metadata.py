@@ -212,3 +212,23 @@ def test_written_files_record_version_and_commit(tmp_path):
     assert generator["commit"][:12] in (tmp_path / "w.lammps").read_text().splitlines()[0]
     water.write_gro(str(tmp_path / "w.gro"))
     assert generator["commit"][:12] in (tmp_path / "w.gro").read_text().splitlines()[0]
+
+
+def test_atoms_outside_the_box_are_written_wrapped_with_image_flags(tmp_path):
+    import re
+    from pathlib import Path
+    from mdinterface import Specie
+
+    text = (Path(__file__).parent / "data" / "lammps" / "keep_ids.data").read_text()
+    head, atoms, tail = re.split(r"(?<=Atoms # full\n\n)|(?=\nBonds)", text)
+    rows = [row + (" 1 0 -1" if row.startswith("1 ") else " 0 0 0") for row in atoms.strip().splitlines()]
+    (tmp_path / "images.data").write_text(head + "\n".join(rows) + "\n" + tail)
+    specie = Specie(lammps_data=tmp_path / "images.data", pbc=True)
+    box = SimCell(xysize=[30, 30], verbose=False)
+    box.add_prebuilt(specie)
+    box.build(padding=0)
+    box.write_lammps(str(tmp_path / "out.data"), metadata=str(tmp_path / "out.json"))
+    written = (tmp_path / "out.data").read_text()
+    assert re.search(r"^\s*1\s+\d+\s+11\s+\S+\s+2\.00000\s+2\.00000\s+2\.00000 1 0 -1$", written, re.M)
+    first = json.loads((tmp_path / "out.json").read_text())["atoms"][0]
+    assert first["position_A"] == [2.0, 2.0, 2.0]

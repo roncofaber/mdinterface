@@ -36,7 +36,7 @@ def lammps_metadata(filename, system, atom_style, version, type_map=None):
                      source_type_label=str(original.type), species=str(original.resname),
                      element=str(original.element), mass=masses[type_id],
                      charge=float(row[3]) if atom_style == "full" else None,
-                     position_A=[float(value) for value in row[-3:]])
+                     position_A=[float(value) for value in (row[4:7] if atom_style == "full" else row[2:5])])
         atoms.append(entry)
         groups.setdefault(entry["species"], []).append(atom_id)
         if molecule_id is not None:

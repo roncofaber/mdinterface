@@ -101,7 +101,8 @@ class DATAWriter(base.WriterBase):
         moltags = atoms.resindices
         m_l = len(str(moltags.max()))+1
     
-        coordinates = atoms.positions.copy()
+        coordinates, images = _wrap(atoms.positions, atoms.dimensions)
+        flags = [""] * len(atoms) if images is None else [" {} {} {}".format(*image) for image in images]
         if self.convert_units:
             coordinates = self.convert_pos_to_native(coordinates, inplace=False)
 
@@ -109,25 +110,25 @@ class DATAWriter(base.WriterBase):
         b_t = b_l + 6
 
         if atom_style == "atomic":
-            for index, atype, coords in zip(indices, types, coordinates):
+            for index, atype, coords, flag in zip(indices, types, coordinates, flags):
                 x, y, z = coords
                 self.f.write(f"{index:{i_l}d}  {atype:{t_l}d}"
-                             f"  {x:> {b_t}.5f} {y:> {b_t}.5f} {z:> {b_t}.5f}\n")
+                             f"  {x:> {b_t}.5f} {y:> {b_t}.5f} {z:> {b_t}.5f}{flag}\n")
         elif atom_style == "full":
             
             if not has_charges:
-                for index, moltag, atype, coords in zip(indices, moltags, types,
-                        coordinates):
+                for index, moltag, atype, coords, flag in zip(indices, moltags, types,
+                        coordinates, flags):
                     x, y, z = coords
                     self.f.write(f"{index:{i_l}d} {moltag:{m_l}d} {atype:{t_l}d}"
-                                 f" {x:> {b_t}.5f} {y:> {b_t}.5f} {z:> {b_t}.5f}\n")
+                                 f" {x:> {b_t}.5f} {y:> {b_t}.5f} {z:> {b_t}.5f}{flag}\n")
             elif has_charges:
-                for index, moltag, atype, charge, coords in zip(indices, moltags,
-                                                                types, charges, coordinates):
+                for index, moltag, atype, charge, coords, flag in zip(indices, moltags,
+                                                                types, charges, coordinates, flags):
                     x, y, z = coords
                     self.f.write(f"{index:{i_l}d} {moltag:{m_l}d} {atype:{t_l}d}"
                                  f"  {charge: .7f}"
-                                 f" {x:> {b_t}.5f} {y:> {b_t}.5f} {z:> {b_t}.5f}\n")
+                                 f" {x:> {b_t}.5f} {y:> {b_t}.5f} {z:> {b_t}.5f}{flag}\n")
 
     def _write_velocities(self, atoms):
         self.f.write('\n')
@@ -282,6 +283,22 @@ class DATAWriter(base.WriterBase):
 
             if has_velocities:
                 self._write_velocities(atoms)
+
+
+def _wrap(positions, dimensions):
+    """
+    Positions wrapped into the box and their image flags, as LAMMPS ``write_data`` writes them.
+
+    Image flags are None, and positions unchanged, when every atom already lies
+    inside the box or the system has no box.
+    """
+    if dimensions is None or not np.all(dimensions[:3] > 0):
+        return positions.copy(), None
+    vectors = mdamath.triclinic_vectors(dimensions)
+    images = np.floor(positions @ np.linalg.inv(vectors)).astype(int)
+    if not images.any():
+        return positions.copy(), None
+    return positions - images @ vectors, images
 
 
 def write_lammps_coefficients(
