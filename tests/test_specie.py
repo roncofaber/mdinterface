@@ -458,3 +458,37 @@ def test_tab_separated_header_keeps_unused_declared_types(tmp_path):
     path = tmp_path / "tabs.data"
     path.write_text(KEEP_IDS.read_text().replace("7 bond types", "7\tbond types"))
     assert len(Specie(lammps_data=path, pbc=True)._kept_types["bonds"]) == 7
+
+
+def test_update_type_changes_only_the_named_parameters():
+    from mdinterface.database import Water
+    water = Water()
+    bonds = water.bonds
+    new = water.update_type(water._btype[0], kr=500)
+    assert water._btype[0] is new and (new.kr, new.r0) == (500, 0.9572) and water.bonds == bonds
+    with pytest.raises(ValueError, match="not one of"):
+        water.update_type(Bond("O", "H", kr=450, r0=0.9572), kr=1)
+    with pytest.raises(TypeError, match="set_label"):
+        water.update_type(water._stype[0], label="OW")
+    with pytest.raises(TypeError):
+        water.update_type(water._btype[0], k=1)
+
+
+def test_update_type_reaches_the_kept_table():
+    specie = Specie(lammps_data=KEEP_IDS)
+    new = specie.update_type(specie._stype[0], eps=0.5)
+    assert specie._stype[0] is new and specie._kept_types["atoms"][1] is new and new.eps == 0.5
+
+
+def test_set_label_renames_one_label_everywhere():
+    specie = Specie(smiles="CCO", bonds=[Bond("C_CHHH", "C_CHHO", 268.0, 1.529), Bond("C_CHHO", "O_CH", 320.0, 1.41)])
+    bonds = specie.bonds
+    specie.set_label("C_CHHO", "C_CHHO_renamed")
+    assert list(specie._sids).count("C_CHHO_renamed") == 1 and "C_CHHO" not in specie._smap
+    assert specie._smap["C_CHHO_renamed"] == specie._smap["C_CHHH"]
+    assert {bond.symbols for bond in specie._old_bonds} == {("C_CHHH", "C_CHHO_renamed"), ("C_CHHO_renamed", "O_CH")}
+    assert specie.bonds == bonds
+    with pytest.raises(ValueError, match="no atom label"):
+        specie.set_label("X", "Y")
+    with pytest.raises(ValueError, match="collide"):
+        specie.set_label({"O_CH": "H_C"})

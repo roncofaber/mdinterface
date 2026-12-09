@@ -401,6 +401,105 @@ class Specie(object):
     def copy(self):
         return copy.deepcopy(self)
 
+    def update_type(self, old, **changes):
+        """
+        Change parameters of one of this species' types.
+
+        Every interaction of ``old``'s type takes the new parameters and keeps
+        its own atom labels; rename labels with :meth:`set_label`.
+
+        Parameters
+        ----------
+        old : Atom, Bond, Angle, Dihedral or Improper
+            The type to change, as held by this species (``_stype``, ``_btype``, ...).
+        **changes
+            Fields to change, such as ``eps=0.2`` or ``kr=500``.
+
+        Returns
+        -------
+        Topology
+            The new type, now held by this species.
+
+        Raises
+        ------
+        ValueError
+            If ``old`` is not one of this species' types.
+        TypeError
+            If a field is unknown or is a label.
+        """
+        labels = {"label", "a1", "a2", "a3", "a4"} & changes.keys()
+        if labels:
+            raise TypeError(f"update_type() does not change labels ({', '.join(sorted(labels))}): use set_label().")
+        new = old.replace(**changes)
+        if any(atom is old for atom in self._stype):
+            self._stype = [new if atom is old else atom for atom in self._stype]
+            self._swap_kept_type(old, new)
+            self._update_topology_indexing()
+            return new
+        for kind, name in zip("badi", ("bonds", "angles", "dihedrals", "impropers")):
+            types = getattr(self, f"_{kind}type")
+            index = next((i for i, item in enumerate(types) if item is old), None)
+            if index is None:
+                continue
+            ids = getattr(self, f"_{kind}ids")
+            items = getattr(self, f"_old_{name}")
+            setattr(self, f"_old_{name}", [item.replace(**changes) if ids[i] == index else item
+                                            for i, item in enumerate(items)])
+            self._swap_kept_type(old, new)
+            self._update_topology_mappings()
+            return getattr(self, f"_{kind}type")[index]
+        raise ValueError(f"{old!r} is not one of the types of {self.resname}.")
+
+    def _swap_kept_type(self, old, new):
+        for table in self._kept_types.values():
+            for key, kept in table.items():
+                if kept is old:
+                    table[key] = new
+
+    def set_label(self, old, new=None):
+        """
+        Rename atom-type labels in the atoms, the types and every interaction.
+
+        Parameters
+        ----------
+        old : str or dict
+            The label to rename, or a ``{old: new}`` mapping.
+        new : str, optional
+            The new label, when ``old`` is a label.
+
+        Raises
+        ------
+        ValueError
+            If a label is unknown or two labels would collide.
+        """
+        mapping = dict(old) if isinstance(old, dict) else {old: new}
+        unknown = sorted(set(mapping) - set(self._smap))
+        if unknown:
+            raise ValueError(f"{self.resname} has no atom label {', '.join(map(str, unknown))}.")
+        def rename(label):
+            return mapping.get(label, label)
+
+        if len({rename(label) for label in self._smap}) < len(self._smap):
+            raise ValueError(f"Renaming {mapping} would make labels of {self.resname} collide.")
+
+        def relabel(item):
+            if isinstance(item, Atom):
+                return item.replace(label=rename(item.label)) if item.label in mapping else item
+            if not mapping.keys() & set(item.symbols):
+                return item
+            return item.replace(**{f"a{i + 1}": rename(label) for i, label in enumerate(item.symbols)})
+
+        swapped = {id(atom): relabel(atom) for atom in self._stype}
+        self._stype = [swapped[id(atom)] for atom in self._stype]
+        self._kept_types = {kind: {key: swapped[id(kept)] if id(kept) in swapped else relabel(kept)
+                                   for key, kept in table.items()}
+                            for kind, table in self._kept_types.items()}
+        for name in ("bonds", "angles", "dihedrals", "impropers"):
+            setattr(self, f"_old_{name}", [relabel(item) for item in getattr(self, f"_old_{name}")])
+        self._sids = np.array([rename(label) for label in self._sids])
+        self._smap = {rename(label): index for label, index in self._smap.items()}
+        self._update_topology_mappings()
+
     def _definition_key(self):
         """Return a comparable description of this species, excluding coordinates."""
         labels, indices = self.get_atom_types(return_index=True)
