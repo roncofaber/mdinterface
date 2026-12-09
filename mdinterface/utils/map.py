@@ -7,154 +7,48 @@ Created on Mon Oct 28 11:30:04 2024
 """
 
 # not repo
-import numpy as np
-import copy
 
 # repo
 from mdinterface.core.topology import Bond, Angle, Dihedral
 from mdinterface.utils.graphs import find_unique_paths_of_length, find_improper_idxs
 #%%
 
-def map_atoms(atoms, keep_ids=False):
-    
-    atoms = copy.deepcopy(atoms)
-    
-    # Create an array to store the type ID of each atom
-    atom_type_ids = []
-    type_id = 0
-    atoms_map = {}
-    
-    atoms_list = []
-    ids_list   = []
-    
-    # split loop between new ids or try to keep it
-    
-    # assign new ids
-    if not keep_ids:
-        for cc, atom in enumerate(atoms):
-    
-            if atom not in atoms_list:
-                
-                atoms_list.append(atom)
-                
-                atom_type_ids.append(atom.label)
-                atoms_map[atom.label] = type_id
-                type_id += 1
-                
-            else:
-                idx = atoms_list.index(atom)
-                atom_type_ids.append(atom.label)
-                atoms_map[atom.label] = idx
-    else:
-        
-        # check ids are all there
-        all_ids = [atom.id for atom in atoms]
-        assert None not in all_ids
-        atoms_list = [None for _ in set(all_ids)]
-            
-        for cc, atom in enumerate(atoms):
-            
-            if atom.id not in ids_list:
-                
-                ids_list.append(atom.id)
-                
-                atom_type_ids.append(atom.label)
-                atoms_list[atom.id] = atom
-                atoms_map[atom.label] = atom.id
-                
-            else:
-                atom_type_ids.append(atom.label)
-                atoms_map[atom.label] = atom.id
-    
-    atom_type_ids = np.array(atom_type_ids)
-    
-    return atoms_list, atoms_map, atom_type_ids
+def map_types(items, declared=None):
+    """
+    Group atoms or interactions into types.
 
-def map_bonds(bonds):
-    bond_type_ids = []
-    type_id = 0
-    bond_map = {}
-    bonds_list = []
-    
-    for cc, bond in enumerate(bonds):
-        
-        if bond not in bonds_list:
-            bond_type_ids.append(type_id)
-            bonds_list.append(bond)
-            bond_map[bond.symbols] = type_id
-            type_id += 1
-        else:
-            idx = bonds_list.index(bond)
-            bond_type_ids.append(idx)
-            bond_map[bond.symbols] = idx
-    
-    bond_type_ids = np.array(bond_type_ids)
-    return bonds_list, bond_map, bond_type_ids
+    Items with a ``source_id`` are grouped by it, in ``source_id`` order, and
+    map to ``declared[source_id]`` when given; other items are grouped by
+    ``definition``, in order of first appearance, after the source groups.
 
-def map_angles(angles):
-    angle_type_ids = []
-    type_id = 0
-    angle_map = {}
-    angles_list = []
-    
-    for cc, angle in enumerate(angles):
-        if angle not in angles_list:
-            angle_type_ids.append(type_id)
-            angles_list.append(angle)
-            angle_map[angle.symbols] = type_id
-            type_id += 1
-        else:
-            idx = angles_list.index(angle)
-            angle_type_ids.append(idx)
-            angle_map[angle.symbols] = idx
-    
-    angle_type_ids = np.array(angle_type_ids)
-    return angles_list, angle_map, angle_type_ids
+    Returns
+    -------
+    tuple
+        ``(types, index)``: the distinct type objects and, for each item, the
+        position of its type in ``types``.
 
-def map_dihedrals(dihedrals):
-    dihedral_type_ids = []
-    type_id = 0
-    dihedral_map = {}
-    dihedrals_list = []
-    
-    for cc, dihedral in enumerate(dihedrals):
-        if dihedral not in dihedrals_list:
-            dihedral_type_ids.append(type_id)
-            dihedrals_list.append(dihedral)
-            dihedral_map[dihedral.symbols] = type_id
-            type_id += 1
-        else:
-            idx = dihedrals_list.index(dihedral)
-            dihedral_type_ids.append(idx)
-            dihedral_map[dihedral.symbols] = idx
-    
-    dihedral_type_ids = np.array(dihedral_type_ids)
-    return dihedrals_list, dihedral_map, dihedral_type_ids
-
-def map_impropers(impropers):
-    
-    if impropers is None:
-        return [], {}, np.array([])
-    
-    improper_type_ids = []
-    type_id = 0
-    improper_map = {}
-    impropers_list = []
-    
-    for cc, improper in enumerate(impropers):
-        
-        if improper not in impropers_list:
-            improper_type_ids.append(type_id)
-            impropers_list.append(improper)
-            improper_map[improper.symbols] = type_id
-            type_id += 1
-        else:
-            idx = impropers_list.index(improper)
-            improper_type_ids.append(idx)
-            improper_map[improper.symbols] = idx
-    
-    improper_type_ids = np.array(improper_type_ids)
-    return impropers_list, improper_map, improper_type_ids
+    Raises
+    ------
+    ValueError
+        If items sharing a ``source_id`` have different coefficients.
+    """
+    declared = declared or {}
+    groups, types, index = {}, [], []
+    for item in items:
+        sid = item.source_id
+        key = ("definition", item.definition) if sid is None else ("source", sid)
+        if key not in groups:
+            groups[key] = len(types)
+            types.append(declared.get(sid, item) if sid is not None else item)
+        kind = types[groups[key]]
+        if sid is not None and kind.coefficients != item.coefficients:
+            raise ValueError(f"{type(item).__name__} type {sid} has two coefficient sets: "
+                             f"{kind.coefficients} and {item.coefficients}.")
+        index.append(groups[key])
+    order = sorted(range(len(types)), key=lambda i: (types[i].source_id is None,
+                                                     types[i].source_id or 0, i))
+    position = {old: new for new, old in enumerate(order)}
+    return [types[i] for i in order], [position[i] for i in index]
 
 #%%
 

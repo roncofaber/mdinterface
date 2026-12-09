@@ -454,18 +454,20 @@ class Specie(object):
         Setup topology from scratch - this is run in the beginning
         """
         
-        # define atoms
-        atoms_list, atom_map, atom_ids = pmap.map_atoms(as_list(atoms), keep_ids=keep_ids)
-        
-        self._stype = atoms_list
-        self._smap = atom_map
-        self._sids = atom_ids
-        
-        # initialize topology values
-        self._old_bonds = copy.deepcopy(as_list(bonds))
-        self._old_angles = copy.deepcopy(as_list(angles))
-        self._old_dihedrals = copy.deepcopy(as_list(dihedrals))
-        self._old_impropers = copy.deepcopy(as_list(impropers))
+        atoms, bonds, angles, dihedrals, impropers = (
+            copy.deepcopy(as_list(items)) for items in (atoms, bonds, angles, dihedrals, impropers))
+        if not keep_ids:
+            for item in [*atoms, *bonds, *angles, *dihedrals, *impropers]:
+                item.source_id = None
+
+        self._stype, index = pmap.map_types(atoms)
+        self._smap = {atom.label: idx for atom, idx in zip(atoms, index)}
+        self._sids = np.array([atom.label for atom in atoms])
+
+        self._old_bonds = bonds
+        self._old_angles = angles
+        self._old_dihedrals = dihedrals
+        self._old_impropers = impropers
         
         # map list of inputs
         self._update_topology_mappings()
@@ -476,26 +478,12 @@ class Specie(object):
         """
         Update topology mappings.
         """
-        # Remap topology lists
-        bonds_list, bond_map, bond_ids = pmap.map_bonds(self._old_bonds)
-        angles_list, angle_map, angle_ids = pmap.map_angles(self._old_angles)
-        dihedrals_list, dihedral_map, dihedral_ids = pmap.map_dihedrals(self._old_dihedrals)
-        impropers_list, improper_map, improper_ids = pmap.map_impropers(self._old_impropers)
-
-        self._btype = bonds_list
-        self._atype = angles_list
-        self._dtype = dihedrals_list
-        self._itype = impropers_list
-
-        self._bmap = bond_map
-        self._amap = angle_map
-        self._dmap = dihedral_map
-        self._imap = improper_map
-
-        self._bids = bond_ids
-        self._aids = angle_ids
-        self._dids = dihedral_ids
-        self._iids = improper_ids
+        for kind, items in zip("badi", (self._old_bonds, self._old_angles,
+                                        self._old_dihedrals, self._old_impropers)):
+            types, index = pmap.map_types(items)
+            setattr(self, f"_{kind}type", types)
+            setattr(self, f"_{kind}map", {item.symbols: idx for item, idx in zip(items, index)})
+            setattr(self, f"_{kind}ids", np.array(index))
 
         # Update topology to ensure consistency
         self._update_topology_indexing()

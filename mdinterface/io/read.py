@@ -311,7 +311,6 @@ def read_lammps_data_file(filename, pbc=False, ato_start_idx=0, is_snippet=False
         logger.warning("LAMMPS data file %s has no %s; these parameters are left unset.",
                        filename, ", ".join(_section_name(key) for key in missing))
 
-    type_index = {t: i for i, t in enumerate(sorted({int(t) for t in system.arrays["type"]}))}
     atoms = []
     for atom_id, atom_type in zip(system.arrays["id"], system.arrays["type"]):
         atom_type = int(atom_type)
@@ -327,7 +326,7 @@ def read_lammps_data_file(filename, pbc=False, ato_start_idx=0, is_snippet=False
         index = str(ato_start_idx + int(atom_id) - 1).zfill(3)
         atom_name = f"{symbol}_{index}sn" if is_snippet else f"{symbol}_{index}"
         eps, sig = _lookup(pair_coeff, atom_type, "pair_coeff") or (None, None)
-        atoms.append(Atom(symbol, atom_name, eps, sig, atoid=type_index[atom_type]))
+        atoms.append(Atom(symbol, atom_name, eps, sig, source_id=atom_type))
 
     position = {int(atom_id): index for index, atom_id in enumerate(system.arrays["id"])}
 

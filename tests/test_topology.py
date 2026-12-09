@@ -127,3 +127,32 @@ def test_source_id_and_mass_survive_copy():
 def test_equality_uses_definition():
     assert Atom("C", label="C_1", eps=0.07, sig=3.55) == Atom("C", label="C_9", eps=0.07, sig=3.55, source_id=4)
     assert len({Bond("C_1", "H_2", 340.0, 1.09), Bond("H_3", "C_4", 340.0, 1.09)}) == 1
+
+
+def test_map_types_merges_by_definition():
+    from mdinterface.utils.map import map_types
+    bonds = [Bond("C_1", "H_2", 340.0, 1.09), Bond("C_1", "C_3", 268.0, 1.529), Bond("H_4", "C_1", 340.0, 1.09)]
+    types, index = map_types(bonds)
+    assert len(types) == 2 and index == [0, 1, 0]
+
+
+def test_map_types_keeps_source_ids_in_order():
+    from mdinterface.utils.map import map_types
+    pt = dict(eps=7.8, sig=2.53461)
+    atoms = [Atom("Pt", "Pt_0", source_id=11, **pt), Atom("C", "C_1", eps=0.07, sig=3.55, source_id=1),
+             Atom("Pt", "Pt_2", source_id=10, **pt)]
+    types, index = map_types(atoms)
+    assert [t.source_id for t in types] == [1, 10, 11] and index == [2, 0, 1]
+
+
+def test_map_types_uses_declared_objects():
+    from mdinterface.utils.map import map_types
+    declared = {16: Angle("H_0", "O_1", "H_2", 55.0, 104.52, source_id=16)}
+    types, _ = map_types([Angle("H_5", "O_6", "H_7", 55.0, 104.52, source_id=16)], declared)
+    assert types[0] is declared[16]
+
+
+def test_map_types_rejects_one_source_id_with_two_coefficient_sets():
+    from mdinterface.utils.map import map_types
+    with pytest.raises(ValueError, match="type 3"):
+        map_types([Bond("C_1", "H_2", 340.0, 1.09, source_id=3), Bond("C_3", "H_4", 300.0, 1.09, source_id=3)])
