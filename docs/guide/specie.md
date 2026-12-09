@@ -98,6 +98,21 @@ co2 = Specie(mol, charges=[-0.3298, 0.6596, -0.3298])
 # ... set atom types, bonds, angles as needed
 ```
 
+Bonds between the end atoms of an angle that are not chemically bonded, such as perchlorate's O-O terms across Cl, go in `extra_bonds=[Bond("O", "O", kr=33.445, r0=2.459)]`. They are written as bonds but are not graph edges, so they add no angles or dihedrals; written as bonds, they also count as bonded for LAMMPS `special_bonds` and GROMACS exclusions.
+
+## Changing types
+
+Atom, bond, angle, dihedral and improper types are immutable. `replace()` returns a changed copy, such as `Bond("O", "H", kr=450, r0=0.9572).replace(kr=500)`. To change a species' types, use its methods, which keep its atoms, interactions and kept type IDs consistent:
+
+```python
+water.update_type(water._btype[0], kr=500)  # only the named parameters change
+water.set_label("O_HH", "O_W")              # or set_label({"O_HH": "O_W", "H_O": "H_W"})
+```
+
+New labels keep the element prefix before `_`, through which interactions declared by element, such as `Bond("O", "H")`, find their atoms.
+
+Two types are equal when their class, kept type ID, elements and coefficients match, plus the mass for atom types; labels are not compared.
+
 ## Reading a LAMMPS data file
 
 ```python

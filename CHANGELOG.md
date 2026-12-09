@@ -4,11 +4,18 @@ All notable changes to mdinterface are documented here.
 
 ## [Unreleased]
 
+### Upgrade notes
+- Replace `update()`, `set_label()` and attribute assignment on `Atom`, `Bond`, `Angle`, `Dihedral` and `Improper` with `replace()`, which returns a changed copy.
+- Change a species' types with `Specie.update_type()` and `Specie.set_label()`.
+
 ### Added
+- `Specie.update_type()` changes named parameters of one type, and `Specie.set_label()` renames atom-type labels in the atoms, types and interactions.
+- `Specie(extra_bonds=...)` takes bonds between the end atoms of an angle, written as bonds but kept out of the bond graph.
 - `Specie(lammps_data=...)` and `read_lammps_data_file()` read `lj/charmm` Pair Coeffs and PairIJ Coeffs, such as LAMMPS `write_data` output for `lj/charmm/coul/long`, when the 1-4 parameters equal eps and sigma, and raise `ValueError` when they differ.
 - `Specie(lammps_data=...)` adds zero-coefficient angles and dihedrals for bonded paths the file leaves out, such as mdinterface 1.x output, and `SimCell.write_lammps(zero_interactions=False)` leaves out angles, dihedrals and impropers with zero force constants.
 
 ### Changed
+- Breaking: topology types are immutable values; `update()`, `set_label()`, `set_id()`, `set_resname()` and `set_formula()` are removed, and types with different kept type IDs, atom masses or classes no longer compare equal.
 - `SimCell.build(stack_axis="x")` and `stack_axis="y"` rotate the system instead of mirroring it, so chiral molecules keep their handedness; the former stacking coordinate now runs in reverse (`xsize - x` or `ysize - y`).
 - `Specie(lammps_data=...)` keeps the file's atom, bond, angle, dihedral and improper type IDs by default, including unused types, and `SimCell.write_lammps()` writes them unchanged, so input scripts that select types by number keep working; pass `keep_ids=False` to merge identical types and renumber.
 - `SimCell.write_lammps()` keeps the molecule IDs of species read with `keep_ids=True` and numbers other molecules, tiled copies and colliding IDs after the highest kept ID; systems without kept species are numbered as before.
@@ -22,6 +29,7 @@ All notable changes to mdinterface are documented here.
 - The LigParGen error for a missing `BOSSdir` names a leftover pre-2.0 `BOSS_CONTAINER` config key, which is no longer read.
 
 ### Fixed
+- `Perchlorate` passes `validate_force_field()` and can be written with coefficients: its O-O terms are extra bonds, so they no longer create Cl-O-O and O-O-O paths without angle types. Its oxygen label is now `O_Cl`.
 - `Specie` keeps impropers whose central atom is not their lowest-numbered atom, which were silently dropped when read from a LAMMPS data file or LigParGen output.
 - `SimCell.write_gromacs()` exports tiled slabs and repeated slab or prebuilt layers of one species, each as a molecule of its tiled slab, named `{resname}_s{i}` when layers share a name; `.itp` atom names are element symbols, matching the `.gro` file.
 - `SimCell.add_solvent(dilate=...)` counts solvent and solute for the undilated box, so `concentration` no longer multiplies the solute count by `dilate`, and regions no longer overpack the solvent.
