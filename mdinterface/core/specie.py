@@ -834,7 +834,6 @@ class Specie(object):
         # impropers match on their atom set and keep the stored atom order,
         # since the central atom's position depends on the force field
         by_set = {frozenset(key): key for key in tag_map} if impropers else {}
-        position = {label: idx for idx, label in enumerate(self._sids)} if impropers else {}
 
         for indices in paths:
             atoms = [self._sids[idx] for idx in indices]
@@ -842,7 +841,7 @@ class Specie(object):
 
             if frozenset(atoms) in by_set:
                 key = by_set[frozenset(atoms)]
-                interaction_list.append([position[label] for label in key])
+                interaction_list.append([indices[atoms.index(label)] for label in key])
                 interaction_type.append(tag_map[key])
             elif tuple(atoms) in tag_map:
                 interaction_list.append(indices)
@@ -1077,9 +1076,10 @@ class Specie(object):
             logger.warning("%s: re-parameterization replaced its types, so the LAMMPS type IDs kept from "
                            "the data file are dropped.", self.resname)
             self._kept_types = {}
-            for item in [*self._stype, *self._btype, *self._atype, *self._dtype, *self._itype,
-                         *self._old_bonds, *self._old_angles, *self._old_dihedrals, *self._old_impropers]:
-                item.source_id = None
+        # LigParGen output is read as a data file, so its type numbers arrive as source IDs
+        for item in [*self._stype, *self._btype, *self._atype, *self._dtype, *self._itype,
+                     *self._old_bonds, *self._old_angles, *self._old_dihedrals, *self._old_impropers]:
+            item.source_id = None
 
     def parameterize(self, snippet_radius=12, charge_correction="none",
                      cap_element="H", segment_size=200):

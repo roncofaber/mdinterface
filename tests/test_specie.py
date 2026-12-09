@@ -381,3 +381,21 @@ def test_reparameterization_drops_kept_ids(caplog):
     assert specie._kept_types == {}
     assert all(t.source_id is None for t in specie._stype + specie._btype)
     assert "type IDs kept" in caplog.text
+
+
+def test_repeated_impropers_stay_on_their_own_copy():
+    specie = Specie(lammps_data=Path(__file__).parent / "data" / "lammps" / "improper_center_last.data")
+    specie.atoms.set_cell([20, 20, 20])
+    specie.atoms.pbc = True
+    specie.repeat((2, 1, 1))
+    assert sorted(specie.impropers[0]) == [[3, 0, 1, 2], [7, 4, 5, 6]]
+
+
+def test_reparameterization_clears_source_ids_from_ligpargen_output():
+    from mdinterface.database import Hydronium
+    specie = Hydronium()
+    staged, attributes = specie._parameterization_copy()
+    staged._btype[0].source_id = 3
+    staged._stype[0].source_id = 2
+    specie._apply_parameterization(staged, attributes)
+    assert all(t.source_id is None for t in specie._stype + specie._btype + specie._old_bonds)

@@ -97,7 +97,7 @@ def _number(kind, entries, present):
     return ids, types
 
 
-def build_type_map(species, universe):
+def build_type_map(species, universe, kinds=KINDS):
     """
     Number the atom and interaction types of an assembled system.
 
@@ -107,6 +107,8 @@ def build_type_map(species, universe):
         Species registered in the system, after ``SimCell`` indexing.
     universe : MDAnalysis.Universe
         The system to write; only types it uses are numbered, except kept types.
+    kinds : tuple of str, optional
+        Kinds to number; the others stay empty.
 
     Returns
     -------
@@ -120,7 +122,7 @@ def build_type_map(species, universe):
     """
     present = _present_keys(universe)
     type_map = TypeMap()
-    for kind in KINDS:
+    for kind in kinds:
         entries = []
         for specie in species:
             listed = getattr(specie, _TYPE_LISTS[kind])

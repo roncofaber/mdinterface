@@ -18,7 +18,7 @@ from typing import List, Optional, Union, Tuple, Any
 
 from mdinterface.utils.auxiliary import find_smallest_missing, label_to_element
 from mdinterface.io.lammpswriter import DATAWriter, write_lammps_coefficients
-from mdinterface.io.typemap import build_type_map
+from mdinterface.io.typemap import KINDS, build_type_map
 from mdinterface.io.gromacswriter import write_gromacs_itp, write_gromacs_top, _prepare_species
 from mdinterface.build.box import make_interface_slab, add_component
 from mdinterface.build.regions import FilledRegion
@@ -531,10 +531,8 @@ class SimCell:
                 except Exception:
                     pass
 
-        type_map = build_type_map(self._all_species, system)
-        if not write_coeff or atom_style == "atomic":
-            for kind in ("bonds", "angles", "dihedrals", "impropers"):
-                type_map.ids[kind], type_map.types[kind] = {}, {}
+        bonded = write_coeff and atom_style != "atomic"
+        type_map = build_type_map(self._all_species, system, kinds=KINDS if bonded else ("atoms",))
 
         with DATAWriter(filename, type_map=type_map) as dt:
             dt.write(system.atoms, atom_style=atom_style)

@@ -124,3 +124,53 @@ def test_without_kept_ids_matches_legacy_order():
     cell.add_prebuilt(_kept(keep_ids=False))
     cell.build(padding=0)
     assert build_type_map(cell._all_species, cell.universe).ids == TypeMap.from_universe(cell.universe).ids
+
+
+CH_DATA = """LAMMPS data file
+
+2 atoms
+2 atom types
+1 bonds
+1 bond types
+
+0 30 xlo xhi
+0 30 ylo yhi
+0 30 zlo zhi
+
+Masses
+
+1 12.011
+2 1.008
+
+Pair Coeffs
+
+1 0.07 3.55
+2 0.03 2.42
+
+Bond Coeffs
+
+1 {kr} 1.09
+
+Atoms # full
+
+1 1 1 0.0 1.0 1.0 1.0
+2 1 2 0.0 2.09 1.0 1.0
+
+Bonds
+
+1 1 1 2
+"""
+
+
+def test_atomic_style_ignores_bonded_conflicts(tmp_path):
+    species = []
+    for name, kr in (("CHA", 340.0), ("CHB", 300.0)):
+        path = tmp_path / f"{name}.data"
+        path.write_text(CH_DATA.format(kr=kr))
+        specie = Specie(lammps_data=path, name=name)
+        specie.atoms.set_cell([30, 30, 30])
+        specie.atoms.pbc = True
+        species.append(specie)
+    with pytest.raises(ValueError, match="bonds type 1"):
+        _write(tmp_path, *species)
+    _write(tmp_path, *species, name="atomic.data", atom_style="atomic")
