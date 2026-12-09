@@ -63,6 +63,10 @@ def _same(a, b):
         for x, y in zip(a, b))
 
 
+def _parameters(kind, item):
+    return (*item.coefficients, item.mass) if kind == "atoms" else item.coefficients
+
+
 def _number(kind, entries, present):
     """Map ``(species name, type, universe key or None)`` entries of one kind to output IDs."""
     pinned, appended = {}, {}
@@ -72,10 +76,10 @@ def _number(kind, entries, present):
                 appended.setdefault(key, (species, item))
             continue
         slot = pinned.setdefault(item.source_id, dict(type=item, species=[], keys=set()))
-        if not _same(slot["type"].coefficients, item.coefficients):
+        if not _same(_parameters(kind, slot["type"]), _parameters(kind, item)):
             raise ValueError(
                 f"Kept LAMMPS {kind} type {item.source_id} has different parameters in "
-                f"{', '.join(slot['species'])} {slot['type'].coefficients} and {species} {item.coefficients}; "
+                f"{', '.join(slot['species'])} {_parameters(kind, slot['type'])} and {species} {_parameters(kind, item)}; "
                 "pass keep_ids=False for one of these species.")
         if species not in slot["species"]:
             slot["species"].append(species)
@@ -90,7 +94,7 @@ def _number(kind, entries, present):
         ids.update({key: out_id for key in slot["keys"]})
         types[out_id] = OutputType(slot["type"], out_id, tuple(slot["species"]),
                                    bool(slot["keys"] & present))
-    for out_id, key in enumerate(sorted(appended), start=len(pinned) + 1):
+    for out_id, key in enumerate(sorted(appended.keys() - ids.keys()), start=len(pinned) + 1):
         species, item = appended[key]
         ids[key] = out_id
         types[out_id] = OutputType(item, None, (species,), True)

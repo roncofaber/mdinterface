@@ -192,6 +192,8 @@ def test_zero_interactions_false_leaves_out_zero_angles_dihedrals_and_impropers(
     assert all(f" {count}  {kind}\n" in text for count, kind in ((11, "bonds"), (7, "angles"),
                                                                 (0, "dihedrals"), (0, "impropers")))
     assert sorted(_sections(lean)["Dihedral Coeffs"]) == [1, 2]
+    _write(tmp_path, specie, name="atomic.data", atom_style="atomic", zero_interactions=False)
+    _write(tmp_path, specie, name="bare.data", write_coeff=False, zero_interactions=False)
 
 
 def test_kept_species_keep_their_molecule_ids_and_a_colliding_copy_is_numbered_after(tmp_path):
@@ -199,3 +201,63 @@ def test_kept_species_keep_their_molecule_ids_and_a_colliding_copy_is_numbered_a
     source = mda.Universe(str(KEEP_IDS), format="DATA").atoms.resids
     written = mda.Universe(str(out), format="DATA").atoms.resids
     assert list(written) == list(source) + list(source + source.max())
+
+
+def _variant(tmp_path, filename, *replacements, **kwargs):
+    text = KEEP_IDS.read_text()
+    for old, new in replacements:
+        assert old in text
+        text = text.replace(old, new)
+    path = tmp_path / filename
+    path.write_text(text)
+    specie = Specie(lammps_data=path, **kwargs)
+    specie.atoms.set_cell([30, 30, 30])
+    specie.atoms.pbc = True
+    return specie
+
+
+def test_tiled_copies_of_a_kept_species_are_numbered_after_every_kept_molecule_id(tmp_path):
+    rows = KEEP_IDS.read_text().split("Atoms # full\n\n")[1].split("\n\n")[0].splitlines()
+    shifted = [(row, " ".join([row.split()[0], str(int(row.split()[1]) + 8)] + row.split()[2:])) for row in rows]
+    cell = SimCell([30, 30], verbose=False)
+    cell.add_slab(_kept(), nlayers=2)
+    cell.add_prebuilt(_variant(tmp_path, "shifted.data", *shifted))
+    cell.build(padding=0)
+    path = tmp_path / "tiled.data"
+    cell.write_lammps(str(path))
+    source = mda.Universe(str(KEEP_IDS), format="DATA").atoms.resids
+    written = mda.Universe(str(path), format="DATA").atoms.resids
+    assert list(written) == list(source) + list(source + 16) + list(source + 8)
+
+
+def test_unused_kept_type_without_coefficients_raises_before_writing(tmp_path):
+    impropers = KEEP_IDS.read_text().split("Impropers\n")[1]
+    specie = _variant(tmp_path, "noimp.data", ("2 impropers", "0 impropers"),
+                      ("Improper Coeffs # cvff\n\n1 2.5 -1 2\n2 1.1 -1 2\n\n", ""), ("Impropers\n" + impropers, ""))
+    with pytest.raises(ValueError, match="improper"):
+        _write(tmp_path, specie)
+    assert not (tmp_path / "out.data").exists()
+
+
+def test_kept_atom_types_with_different_masses_conflict(tmp_path):
+    heavy = _variant(tmp_path, "heavy.data", ("1 12.011\n", "1 12.000\n"), name="HEAVY")
+    with pytest.raises(ValueError, match="atoms type 1"):
+        _write(tmp_path, _kept(), heavy)
+
+
+def test_unkept_type_with_a_kept_label_takes_the_kept_id():
+    from mdinterface.io.typemap import _number
+    kept, unkept = Atom("C", "C1", 0.1, 3.0, mass=12.0, source_id=2), Atom("C", "C1", 0.1, 3.0, mass=12.0)
+    other = Atom("H", "H1", 0.0, 1.0, mass=1.0, source_id=1)
+    ids, _ = _number("atoms", [("A", other, "H"), ("A", kept, "C"), ("B", unkept, "C")], {"H", "C"})
+    assert ids == {"H": 1, "C": 2}
+
+
+def test_data_writer_without_type_map_declares_only_the_selection_types(tmp_path):
+    from mdinterface.io.lammpswriter import DATAWriter
+    universe = _kept().to_universe()
+    universe.dimensions = [30, 30, 30, 90, 90, 90]
+    path = tmp_path / "part.data"
+    with DATAWriter(str(path)) as writer:
+        writer.write(universe.atoms[:1])
+    assert " 1  atom types\n" in path.read_text()

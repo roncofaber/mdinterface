@@ -521,3 +521,14 @@ def test_prebuilt_layer_keeps_its_positions():
     cell.add_prebuilt(specie)
     cell.build(padding=0)
     assert np.allclose(cell.universe.atoms.positions, specie.atoms.positions, atol=1e-4)
+
+
+def test_prebuilt_layer_smaller_than_the_requested_cell_is_not_tiled():
+    from pathlib import Path
+    specie = Specie(lammps_data=Path(__file__).parent / "data" / "lammps" / "keep_ids.data", pbc=True)
+    specie.atoms.set_cell([29.9, 29.9, 30])
+    cell = SimCell([30, 30], verbose=False)
+    cell.add_prebuilt(specie)
+    cell.build(padding=0)
+    assert len(cell.universe.atoms) == len(specie.atoms)
+    assert np.allclose(cell.universe.dimensions[:2], 29.9)

@@ -22,6 +22,7 @@ All notable changes to mdinterface are documented here.
 
 ### Fixed
 - `Specie` keeps impropers whose central atom is not their lowest-numbered atom, which were silently dropped when read from a LAMMPS data file or LigParGen output.
+- `SimCell.add_prebuilt()` no longer tiles a layer whose cell is smaller than the requested XY size; the layer keeps its own cell.
 - `SimCell.write_lammps()` with coefficients writes data files with the permissions set by the umask instead of `0600`, which hid them from group members on shared storage.
 - `load_config()` reads `config.ini` from `MDINT_CONFIG_DIR` when it is set, so the file read matches the path named in the LigParGen `BOSSdir` error.
 

@@ -95,8 +95,8 @@ class DATAWriter(base.WriterBase):
         indices = atoms.indices + 1
         i_l = len(str(indices.max()))
         
-        types = np.array([self.type_map.ids["atoms"][t] for t in atoms.types])
-        t_l = len(str(len(self.type_map.types["atoms"])))
+        types = np.array([self._types.ids["atoms"][t] for t in atoms.types])
+        t_l = len(str(len(self._types.types["atoms"])))
 
         moltags = _molecule_tags(atoms)
         m_l = len(str(moltags.max()))+1
@@ -147,10 +147,10 @@ class DATAWriter(base.WriterBase):
         self.f.write('\n')
         
         keys = {}
-        for key, out_id in self.type_map.ids["atoms"].items():
+        for key, out_id in self._types.ids["atoms"].items():
             keys.setdefault(out_id, []).append(key)
-        types = np.array([self.type_map.ids["atoms"][t] for t in atoms.types])
-        for out_id, output in sorted(self.type_map.types["atoms"].items()):
+        types = np.array([self._types.ids["atoms"][t] for t in atoms.types])
+        for out_id, output in sorted(self._types.types["atoms"].items()):
             masses = set(atoms.masses[types == out_id])
             if len(masses) > 1:
                 raise ValueError('LAMMPS DATAWriter: to write data file, '+
@@ -163,7 +163,7 @@ class DATAWriter(base.WriterBase):
         self.f.write('\n')
         self.f.write('{}\n'.format(btype_sections[bonds.btype]))
         self.f.write('\n')
-        remap = self.type_map.ids[btype_sections[bonds.btype].lower()]
+        remap = self._types.ids[btype_sections[bonds.btype].lower()]
         for bond, i in zip(bonds, range(1, len(bonds)+1)):
             try:
                 btype_id = remap[int(bond.type)]
@@ -228,8 +228,7 @@ class DATAWriter(base.WriterBase):
 
         # make sure to use atoms (Issue 46)
         atoms = selection.atoms
-        if self.type_map is None:
-            self.type_map = TypeMap.from_universe(u)
+        self._types = self.type_map if self.type_map is not None else TypeMap.from_universe(atoms)
 
         # check that types can be converted to ints if they aren't ints already
         # try:
@@ -260,17 +259,17 @@ class DATAWriter(base.WriterBase):
                                         atoms, strict=True)
                     counted.append(btype)
                 except AttributeError:
-                    if self.type_map.types[attr_name]:
+                    if self._types.types[attr_name]:
                         self.f.write('{:>12d}  {}\n'.format(0, attr_name))
                         counted.append(btype)
 
             self.f.write('\n')
             
-            self.f.write('{:>12d}  atom types\n'.format(len(self.type_map.types["atoms"])))
+            self.f.write('{:>12d}  atom types\n'.format(len(self._types.types["atoms"])))
 
             for btype in counted:
                 self.f.write('{:>12d}  {} types\n'.format(
-                    len(self.type_map.types[btype + "s"]), btype))
+                    len(self._types.types[btype + "s"]), btype))
 
             self._write_dimensions(atoms.dimensions)
 
@@ -288,7 +287,8 @@ class DATAWriter(base.WriterBase):
 def _molecule_tags(atoms):
     """Molecule IDs: one per residue, except kept species, which keep their file IDs.
 
-    A kept species whose IDs are already taken, and every other residue, is numbered after the highest kept ID.
+    Tiled copies of a kept species, a kept species whose IDs are already taken, and every other residue are
+    numbered after the highest kept ID.
     """
     resindices = atoms.resindices
     source = getattr(atoms, "source_molids", None)
@@ -302,14 +302,14 @@ def _molecule_tags(atoms):
         residues.setdefault(keys[molecule][0], []).append(molecule)
     tags, claimed, pending, collided = np.empty(len(keys), dtype=int), set(), [], False
     for molecules in residues.values():
-        ids = {int(keys[molecule][1]) for molecule in molecules}
-        if -1 in ids:
-            pending.extend(molecules)
-        elif claimed.isdisjoint(ids):
+        kept = [molecule for molecule in molecules if keys[molecule][1] >= 0]
+        ids = {int(keys[molecule][1]) for molecule in kept}
+        if kept and claimed.isdisjoint(ids):
             claimed |= ids
-            tags[molecules] = keys[molecules, 1]
+            tags[kept] = keys[kept, 1]
+            pending.extend(molecule for molecule in molecules if keys[molecule][1] < 0)
         else:
-            collided = True
+            collided = collided or bool(kept)
             pending.extend(molecules)
     if collided:
         logger.warning("Kept molecule IDs collide with an earlier species; its molecules are numbered after the highest kept ID.")

@@ -104,15 +104,15 @@ def zero_angles(bonds, angles):
     return [Angle(a, b, c, 0.0, 0.0) for b, ends in neighbors.items()
             for a, c in itertools.combinations(sorted(ends), 2) if (a, b, c) not in listed]
 
-def zero_dihedrals(bonds, dihedrals):
+def zero_dihedrals(bonds, dihedrals, declared=()):
     """
     Zero-coefficient dihedrals for every bonded path ``a-b-c-d`` that ``dihedrals`` leaves out.
 
     Atoms are identified by label. The term count follows the existing
-    dihedrals: five for multi/harmonic, four otherwise.
+    dihedrals and ``declared`` types: five for multi/harmonic, four otherwise.
     """
     neighbors, listed = _neighbors(bonds), _listed(dihedrals)
-    terms = [0.0] * (5 if any(item.values[4] is not None for item in dihedrals) else 4)
+    terms = [0.0] * (5 if any(item.values[4] is not None for item in [*dihedrals, *declared]) else 4)
     zeros = []
     for bond in bonds:
         b, c = bond.symbols

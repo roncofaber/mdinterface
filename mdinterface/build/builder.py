@@ -36,6 +36,12 @@ from mdinterface.utils.logger import set_verbosity, log_banner, log_header, log_
 
 
 
+def _cell_xy(specie):
+    """The X and Y lattice-vector projections of a species cell, which a prebuilt layer keeps without tiling."""
+    cell = specie.atoms.get_cell()
+    return float(cell[0][0]), float(cell[1][1])
+
+
 def _zero_force(kind, values):
     """Whether an interaction type contributes no energy: harmonic K, OPLS terms or CVFF K all zero."""
     if kind == "dihedrals":
@@ -498,10 +504,11 @@ class SimCell:
             when writing force-field coefficients.
         zero_interactions : bool
             Write angles, dihedrals and impropers whose force constants are
-            all zero. With False they are left out and their types stay
+            all zero. With False they are left out, and only kept types stay
             declared; this changes the physics only under ``special_bonds ...
             angle yes`` or ``dihedral yes``. Bonds are always written, since
-            they set the ``special_bonds`` exclusions.
+            they set the ``special_bonds`` exclusions. Ignored without bonded
+            topology (``atom_style="atomic"`` or ``write_coeff=False``).
 
         """
         if self._universe is None:
@@ -544,7 +551,7 @@ class SimCell:
                 except Exception:
                     pass
 
-        if not zero_interactions:
+        if not zero_interactions and write_coeff and atom_style != "atomic":
             for kind in ("angles", "dihedrals", "impropers"):
                 zero = {str(t.id) for specie in self._all_species for t in getattr(specie, _TYPE_LISTS[kind])
                         if _zero_force(kind, t.values)}
@@ -733,7 +740,10 @@ class SimCell:
             # Pre-fit through make_interface_slab to get *tiled* dimensions.
             # For a polymer (xrep=yrep=1) this is a no-op; for a crystalline
             # slab it tiles to xysize and returns the correct fitted cell.
-            ref_fitted = make_interface_slab(cell_ref, self._xsize, self._ysize)
+            prebuilt = any(layer.species is cell_ref and layer.label == "prebuilt" for layer in self._layers
+                           if isinstance(layer, SlabCompartment))
+            target = _cell_xy(cell_ref) if prebuilt else (self._xsize, self._ysize)
+            ref_fitted = make_interface_slab(cell_ref, *target)
             if ref_fitted is not None:
                 xsize = np.dot([1, 0, 0], ref_fitted.atoms.cell @ [1, 0, 0])
                 ysize = np.dot([0, 1, 0], ref_fitted.atoms.cell @ [0, 1, 0])
@@ -770,9 +780,9 @@ class SimCell:
         for layer in self._layers:
             if not isinstance(layer, SlabCompartment):
                 continue
-            tslab = make_interface_slab(
-                layer.species, xsize, ysize, layers=layer.nlayers, center=layer.label != "prebuilt"
-            )
+            prebuilt = layer.label == "prebuilt"
+            target = _cell_xy(layer.species) if prebuilt else (xsize, ysize)
+            tslab = make_interface_slab(layer.species, *target, layers=layer.nlayers, center=not prebuilt)
             layer._slab = tslab
             if tslab is None:
                 continue

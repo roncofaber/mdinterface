@@ -293,6 +293,7 @@ def _box_origin(filename):
     """The ``xlo ylo zlo`` corner of a LAMMPS data file's box."""
     origin = {}
     with open(filename) as fh:
+        next(fh, None)
         for line in fh:
             words = line.split("#")[0].split()
             if len(words) == 4 and words[2:] in (["xlo", "xhi"], ["ylo", "yhi"], ["zlo", "zhi"]):
@@ -355,6 +356,8 @@ def read_lammps_data_file(filename, pbc=False, ato_start_idx=0, is_snippet=False
         system = ase.io.lammpsdata.read_lammps_data(filename)
     except Exception as exc:
         raise ValueError(f"ASE could not read LAMMPS data file {filename}: {exc}") from exc
+    if "mol-id" not in system.arrays and {len(row) for row in sections.get("atoms", (None, []))[1]} <= {7, 10}:
+        system.set_array("mol-id", np.zeros(len(system), dtype=int))
     if pbc:
         system.translate(-_box_origin(filename))
     else:

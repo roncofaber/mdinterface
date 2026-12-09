@@ -43,7 +43,7 @@ import networkx as nx
 #%%
 
 class SourceMolIDs(AtomAttr):
-    """Molecule IDs from a data file read with ``keep_ids``; -1 for atoms without one."""
+    """Molecule IDs from a data file read with ``keep_ids``: -1 for atoms without one, -2 and below for tiled copies."""
     attrname = "source_molids"
     singular = "source_molid"
     dtype = int
@@ -173,7 +173,9 @@ class Specie(object):
             keep_ids = lammps_data is not None
         if lammps_data is not None:
             atoms, atom_types, bonds, angles, dihedrals, impropers = read_lammps_data_file(lammps_data, pbc=pbc)
-            zero_angles, zero_dihedrals = pmap.zero_angles(bonds, angles), pmap.zero_dihedrals(bonds, dihedrals)
+            declared_dihedrals = atoms.info.get("mdinterface_types", {}).get("dihedrals", {}).values()
+            zero_angles = pmap.zero_angles(bonds, angles)
+            zero_dihedrals = pmap.zero_dihedrals(bonds, dihedrals, declared_dihedrals)
             if zero_angles or zero_dihedrals:
                 logger.warning("%s: added %d angles and %d dihedrals that the data file leaves out, with zero "
                                "coefficients; write_lammps(zero_interactions=False) leaves out all-zero "
@@ -806,7 +808,7 @@ class Specie(object):
     def repeat(self, rep, make_cubic=False):
         
         atoms = self.atoms.repeat(rep)
-        multiplier = int(np.prod(rep))
+        multiplier = len(atoms) // len(self.atoms)
         mol = stored_molecule(self.atoms)
         if mol is not None:
             combined = Chem.Mol(mol)
@@ -821,8 +823,9 @@ class Specie(object):
         if multiplier > 1 and getattr(self, "_kept_types", {}) and "mol-id" in atoms.arrays:
             ids = self.atoms.arrays["mol-id"]
             span = ids.max() - ids.min() + 1
-            atoms.set_array("mol-id", np.concatenate([ids + copy * span for copy in range(multiplier)]))
-            logger.warning("%s: tiled copies of a kept species get new molecule IDs after the file's.", self.resname)
+            copies = [-2 - (ids - ids.min()) - copy * span for copy in range(1, multiplier)]
+            atoms.set_array("mol-id", np.concatenate([ids, *copies]))
+            logger.warning("%s: tiled copies of a kept species get new molecule IDs after the highest kept ID.", self.resname)
 
         if "mdinterface_bonds" in atoms.info:
             count = len(self.atoms)
@@ -853,19 +856,15 @@ class Specie(object):
             
         interaction_list = []
         interaction_type = []
-        # impropers match on their atom set and keep the stored atom order,
-        # since the central atom's position depends on the force field
-        by_set = {frozenset(key): key for key in tag_map} if impropers else {}
+        # impropers that match no stored order fall back to their atom labels, with the central atom
+        # placed where its label first occurs, since its position depends on the force field
+        by_labels = {tuple(sorted(key)): key for key in tag_map} if impropers else {}
 
         for indices in paths:
             atoms = [self._sids[idx] for idx in indices]
             symbols = [atom.split("_")[0] for atom in atoms]
 
-            if frozenset(atoms) in by_set:
-                key = by_set[frozenset(atoms)]
-                interaction_list.append([indices[atoms.index(label)] for label in key])
-                interaction_type.append(tag_map[key])
-            elif tuple(atoms) in tag_map:
+            if tuple(atoms) in tag_map:
                 interaction_list.append(indices)
                 interaction_type.append(tag_map[tuple(atoms)])
             elif tuple(atoms[::-1]) in tag_map:
@@ -877,6 +876,22 @@ class Specie(object):
             elif tuple(symbols[::-1]) in tag_map:
                 interaction_list.append(indices[::-1])
                 interaction_type.append(tag_map[tuple(symbols[::-1])])
+            elif tuple(sorted(atoms)) in by_labels:
+                key = by_labels[tuple(sorted(atoms))]
+                center = next(index for index in indices if self.graph.degree(index) == 3
+                              and all(self.graph.has_edge(index, other) for other in indices if other != index))
+                free = [index for index in indices if index != center]
+                ordered = []
+                for label in key:
+                    if center is not None and label == self._sids[center]:
+                        ordered.append(center)
+                        center = None
+                    else:
+                        match = next(index for index in free if self._sids[index] == label)
+                        free.remove(match)
+                        ordered.append(match)
+                interaction_list.append(ordered)
+                interaction_type.append(tag_map[key])
         
         interaction_list = np.array(interaction_list, dtype=int)
         interaction_type = np.array(interaction_type, dtype=int)
@@ -1073,6 +1088,13 @@ class Specie(object):
                 values = parameter.values[:4] if kind == "dihedrals" and parameter.values[-1] is None else parameter.values
                 if any(value is None or not np.isfinite(value) for value in values):
                     errors.append(f"missing or nonfinite {kind} coefficients for {parameter.symbols}")
+        for kind, declared in getattr(self, "_kept_types", {}).items():
+            for type_id, parameter in declared.items():
+                values = (parameter.eps, parameter.sig) if kind == "atoms" else parameter.values
+                if kind == "dihedrals" and parameter.values[-1] is None:
+                    values = values[:4]
+                if any(value is None or not np.isfinite(value) for value in values):
+                    errors.append(f"missing coefficients for kept {kind[:-1]} type {type_id}")
         if errors:
             raise ValueError(f"Incomplete force field for {self.resname}: " + "; ".join(errors))
 

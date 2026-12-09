@@ -355,6 +355,8 @@ def run_ligpargen(system, charge=None, is_snippet=False):
             output_file, is_snippet=is_snippet)
         if not np.array_equal(original_numbers, system.numbers):
             raise ValueError("LigParGen output atom ordering differs from the input.")
+        for item in [*atoms, *bonds, *angles, *dihedrals, *impropers]:
+            item.source_id = None
     except Exception as e:
         raise LigParGenError(
             f"LigParGen output could not be read from {output_file}",

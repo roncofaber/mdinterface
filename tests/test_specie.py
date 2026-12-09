@@ -9,7 +9,7 @@ import pytest
 import ase
 
 from mdinterface.core.specie import Specie
-from mdinterface.core.topology import Bond, Angle
+from mdinterface.core.topology import Atom, Angle, Bond, Improper
 from mdinterface.io.read import read_lammps_data_file
 
 
@@ -416,7 +416,7 @@ def test_lammps_data_adds_missing_angles_and_dihedrals_with_zero_coefficients(tm
 def test_periodic_lammps_data_keeps_the_box_and_positions_from_its_origin(tmp_path):
     import ase.io
     path = tmp_path / "offset.data"
-    path.write_text(KEEP_IDS.read_text().replace("0 30 xlo xhi", "-10 20 xlo xhi"))
+    path.write_text("Atoms from an NPT run\n" + KEEP_IDS.read_text().split("\n", 1)[1].replace("0 30 xlo xhi", "-10 20 xlo xhi"))
     specie = Specie(lammps_data=path, pbc=True)
     raw = ase.io.read(KEEP_IDS, format="lammps-data", atom_style="full").positions
     assert np.allclose(specie.atoms.positions, raw + [10, 0, 0])
@@ -425,6 +425,36 @@ def test_periodic_lammps_data_keeps_the_box_and_positions_from_its_origin(tmp_pa
 
 def test_tiled_kept_species_gives_each_copy_new_molecule_ids():
     specie = Specie(lammps_data=KEEP_IDS, pbc=True)
-    ids = specie.atoms.arrays["mol-id"].copy()
-    specie.repeat((2, 1, 1))
-    assert list(specie.to_universe().atoms.source_molids) == list(ids) + list(ids + 8)
+    ids = list(specie.atoms.arrays["mol-id"])
+    specie.repeat(2)
+    molids = list(specie.to_universe().atoms.source_molids)
+    assert molids[:19] == ids and len(set(molids)) == 8 * 8
+
+
+def test_impropers_with_repeated_labels_keep_distinct_atoms():
+    atoms = ase.Atoms("NOOO", positions=[[0, 0, 0], [1.2, 0, 0], [-0.6, 1.0, 0], [-0.6, -1.0, 0]])
+    oxygen = dict(eps=0.21, sig=2.96)
+    specie = Specie(atoms, atom_types=[Atom("N", eps=0.17, sig=3.25), Atom("O", **oxygen), Atom("O", **oxygen),
+                                       Atom("O", **oxygen)], impropers=Improper("N", "O", "O", "O", K=10.5, d=-1, n=2))
+    assert specie.impropers[0] == [[0, 1, 2, 3]]
+
+
+def test_kept_molecule_ids_that_are_all_zero_are_kept(tmp_path):
+    path = tmp_path / "zero.data"
+    text = KEEP_IDS.read_text()
+    head, atoms = text.split("Atoms # full\n\n")
+    rows, rest = atoms.split("\n\n", 1)
+    rows = "\n".join(" ".join(row.split()[:1] + ["0"] + row.split()[2:]) for row in rows.splitlines())
+    path.write_text(f"{head}Atoms # full\n\n{rows}\n\n{rest}")
+    assert set(Specie(lammps_data=path, pbc=True).to_universe().atoms.source_molids) == {0}
+
+
+def test_multiharmonic_file_without_dihedral_rows_gets_five_term_zero_dihedrals(tmp_path):
+    path = tmp_path / "mh.data"
+    text = KEEP_IDS.read_text().replace("2 dihedrals", "0 dihedrals").replace(
+        "Dihedral Coeffs # opls\n\n1 1.3 -0.05 0.2 0.0\n2 0.0 0.0 0.3 0.0",
+        "Dihedral Coeffs # multi/harmonic\n\n1 1.3 -0.05 0.2 0.0 0.1\n2 0.0 0.0 0.3 0.0 0.0")
+    start, end = text.index("Dihedrals\n"), text.index("Impropers\n")
+    path.write_text(text[:start] + text[end:])
+    specie = Specie(lammps_data=path, pbc=True)
+    assert specie._dtype and all(len(t.values) == 5 and t.values[4] is not None for t in specie._dtype)

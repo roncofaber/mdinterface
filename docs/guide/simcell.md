@@ -301,7 +301,7 @@ See the [Logging guide](logging.md) for details.
 
 ## Validate classical exports
 
-`write_lammps(write_coeff=True)` validates parameters for species present in the assembled system before opening the output file. Missing pair or bonded parameters and nonfinite charges or coefficients raise an error. This distinguishes a chemically valid structure from a parameterized classical model. Explicit zero-valued coefficients are retained. Molecular completeness uses stored chemistry or bonded topology; it does not invent bonded interactions for nonbonded solids or infer universally required improper terms.
+`write_lammps(write_coeff=True)` validates parameters for species present in the assembled system before opening the output file. Missing pair or bonded parameters, including those of unused kept types, and nonfinite charges or coefficients raise an error. This distinguishes a chemically valid structure from a parameterized classical model. Explicit zero-valued coefficients are retained. Molecular completeness uses stored chemistry or bonded topology; it does not invent bonded interactions for nonbonded solids or infer universally required improper terms.
 
 Use `write_lammps("data.lammps", expected_charge=0.0)` when the assembled system must be neutral, or provide a nonzero expected total for an intentionally charged system. The absolute tolerance is `1e-5` elementary charges. Omitting `expected_charge` imposes no neutrality condition. Geometry-only workflows can continue to use `to_ase()`; exports without coefficient blocks do not require complete force-field coefficients.
 
