@@ -188,3 +188,27 @@ def test_metadata_records_type_sources(tmp_path):
     box.write_lammps(str(tmp_path / "water.lammps"), metadata=str(tmp_path / "water.json"))
     result = json.loads((tmp_path / "water.json").read_text())
     assert all(entry["source_id"] is None for entries in result["type_ids"].values() for entry in entries)
+
+
+def test_written_files_record_version_and_commit(tmp_path):
+    import subprocess
+    from pathlib import Path
+    import mdinterface
+
+    root = Path(mdinterface.__file__).resolve().parents[1]
+    head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True)
+    if head.returncode:
+        pytest.skip("mdinterface is not imported from a git checkout")
+    water = Water()
+    water.atoms.set_cell([30, 30, 5])
+    water.atoms.pbc = True
+    box = SimCell(xysize=[30, 30], verbose=False)
+    box.add_prebuilt(water)
+    box.build(padding=0)
+    box.write_lammps(str(tmp_path / "w.lammps"), metadata=str(tmp_path / "w.json"))
+    generator = json.loads((tmp_path / "w.json").read_text())["generator"]
+    assert generator["version"] == mdinterface.__version__
+    assert generator["commit"].removesuffix("-dirty") == head.stdout.strip()
+    assert generator["commit"][:12] in (tmp_path / "w.lammps").read_text().splitlines()[0]
+    water.write_gro(str(tmp_path / "w.gro"))
+    assert generator["commit"][:12] in (tmp_path / "w.gro").read_text().splitlines()[0]

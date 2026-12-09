@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 
 from MDAnalysis.lib import util, mdamath
 from mdinterface.io.typemap import TypeMap
+from mdinterface.utils import provenance
 from MDAnalysis.core.groups import requires
 from MDAnalysis.exceptions import NoDataError
 from MDAnalysis.coordinates import base
@@ -241,7 +242,7 @@ class DATAWriter(base.WriterBase):
 
         features = {}
         with util.openany(self.filename, 'wt') as self.f:
-            self.f.write('LAMMPS data file via MDAnalysis and mdinterface\n')
+            self.f.write(f'LAMMPS data file via MDAnalysis and mdinterface {provenance.stamp()}\n')
             self.f.write('\n')
             self.f.write('{:>12d}  atoms\n'.format(len(atoms)))
 
@@ -307,6 +308,7 @@ def write_lammps_coefficients(
     remember_to_close = False
     if fout is None:
         fout = open(fname, "w")
+        fout.write(f"# LAMMPS coefficients from mdinterface {provenance.stamp()}\n\n")
         remember_to_close = True
 
     def entries(kind):

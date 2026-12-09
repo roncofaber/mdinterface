@@ -19,7 +19,7 @@ from typing import List, Optional, Union, Tuple, Any
 from mdinterface.utils.auxiliary import find_smallest_missing, label_to_element
 from mdinterface.io.lammpswriter import DATAWriter, write_lammps_coefficients
 from mdinterface.io.typemap import KINDS, build_type_map
-from mdinterface.io.gromacswriter import write_gromacs_itp, write_gromacs_top, _prepare_species
+from mdinterface.io.gromacswriter import write_gro, write_gromacs_itp, write_gromacs_top, _prepare_species
 from mdinterface.build.box import make_interface_slab, add_component
 from mdinterface.build.regions import FilledRegion
 from mdinterface.build.solvent import _warn_deprecated_solute_pos
@@ -31,13 +31,9 @@ import ase
 import MDAnalysis as mda
 import numpy as np
 
+from mdinterface.utils import provenance
 from mdinterface.utils.logger import set_verbosity, log_banner, log_header, log_subheader
 
-def _get_mdi_version() -> str:
-    """Return the mdinterface version, read at call time to avoid stale metadata."""
-    import sys
-    mdi = sys.modules.get("mdinterface")
-    return getattr(mdi, "__version__", "unknown")
 
 #%%
 
@@ -139,7 +135,7 @@ class SimCell:
         self._definitions: dict = {}
         self._universe: Optional[mda.Universe] = None
         
-        log_banner(logger, "mdinterface :: SimCell", f"version {_get_mdi_version()}")
+        log_banner(logger, "mdinterface :: SimCell", f"version {provenance.stamp()}")
         logger.info("  >> xysize: %.2f x %.2f Å", xsize, ysize)
 
     # ------------------------------------------------------------------
@@ -567,7 +563,7 @@ class SimCell:
         if metadata is not None:
             from mdinterface.io.structure_metadata import lammps_metadata
 
-            description = lammps_metadata(filename, system, atom_style, _get_mdi_version(), type_map)
+            description = lammps_metadata(filename, system, atom_style, provenance.version(), type_map)
             Path(metadata).write_text(json.dumps(description, indent=2, allow_nan=False) + "\n")
 
         try:
@@ -642,7 +638,7 @@ class SimCell:
 
         # -- coordinates (.gro) --------------------------------------------
         gro_file = os.path.join(outdir, f"{prefix}.gro")
-        self._universe.atoms.write(gro_file)
+        write_gro(self._universe.atoms, gro_file)
         logger.info("  >> Coordinates:      %s  (%d atoms)", gro_file, len(self._universe.atoms))
 
         # -- system topology (.top) ----------------------------------------

@@ -1201,8 +1201,8 @@ class Specie(object):
         """
         if filename is None:
             filename = f"{self.resname}.gro"
-        universe = self.to_universe()
-        universe.atoms.write(filename)
+        from mdinterface.io.gromacswriter import write_gro
+        write_gro(self.to_universe().atoms, filename)
 
     def _resolve_charge(self, charge):
         target = self._tot_charge

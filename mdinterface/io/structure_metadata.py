@@ -3,6 +3,8 @@
 import hashlib
 from pathlib import Path
 
+from mdinterface.utils import provenance
+
 
 def lammps_metadata(filename, system, atom_style, version, type_map=None):
     path = Path(filename)
@@ -53,7 +55,7 @@ def lammps_metadata(filename, system, atom_style, version, type_map=None):
                        for out_id, output in sorted(entries.items())]
                 for kind, entries in (type_map.types.items() if type_map is not None else ())}
     return dict(schema="mdinterface.structure", schema_version=1,
-                generator=dict(package="mdinterface", version=version),
+                generator=dict(package="mdinterface", version=version, commit=provenance.commit()),
                 data_file=dict(name=path.name, sha256=hashlib.sha256(path.read_bytes()).hexdigest(), atom_style=atom_style),
                 units=dict(length="angstrom", mass="g/mol", charge="e", coefficients="LAMMPS real"),
                 cell=dict(bounds_A=bounds, tilt_A=tilt, boundary_conditions=None),
