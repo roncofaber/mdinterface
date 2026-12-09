@@ -30,6 +30,8 @@ All notable changes to mdinterface are documented here.
 - The LigParGen error for a missing `BOSSdir` names a leftover pre-2.0 `BOSS_CONTAINER` config key, which is no longer read.
 
 ### Fixed
+- `Polymer.refine_junctions()` applies a junction's refined parameters only to the atoms around that junction; chains built from explicit parameter lists, whose repeats share labels, also changed matching atoms at chain ends and other junctions.
+- `Polymer.refine_junctions()` and `Specie.parameterize()` replace stored interactions with refined ones listed in the opposite atom order, which were ignored.
 - `Perchlorate` passes `validate_force_field()` and can be written with coefficients: its O-O terms are extra bonds, so they no longer create Cl-O-O and O-O-O paths without angle types. Its oxygen label is now `O_Cl`.
 - `Specie` keeps impropers whose central atom is not their lowest-numbered atom, which were silently dropped when read from a LAMMPS data file or LigParGen output.
 - `SimCell.write_gromacs()` exports tiled slabs and repeated slab or prebuilt layers of one species, each as a molecule of its tiled slab, named `{resname}_s{i}` when layers share a name; `.itp` atom names are element symbols, matching the `.gro` file.

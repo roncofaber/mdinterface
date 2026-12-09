@@ -526,3 +526,16 @@ def test_extra_bonds_are_copied_cleared_and_skip_real_bonds():
     Specie("H2O", extra_bonds=extra, name="BBB")
     assert ring.bonds[1] == [0, 0, 0]
     assert all(t.source_id is None and t.resname == "AAA" for t in ring._btype)
+
+
+def test_added_interactions_replace_old_ones_over_the_same_atoms():
+    specie = Specie(smiles="CCO")
+    labels = [f"{a.symbol}_{i}" for i, a in enumerate(specie.atoms)]
+    edges = list(specie.graph.edges)
+    specie = Specie(specie.atoms, atom_types=[Atom(a.symbol, labels[i], eps=0.1, sig=3.0) for i, a in enumerate(specie.atoms)],
+                    bonds=[Bond(labels[i], labels[j], kr=100, r0=1.0) for i, j in edges])
+    i, j = edges[0]
+    specie._add_to_topology(bonds=[Bond(labels[j], labels[i], kr=999, r0=1.0)])
+    pairs, types = specie.bonds
+    assert [specie._btype[t].kr for p, t in zip(pairs, types) if set(p) == {i, j}] == [999]
+    assert len(specie._old_bonds) == len(edges)

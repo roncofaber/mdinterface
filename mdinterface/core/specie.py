@@ -26,7 +26,7 @@ from mdinterface.core.chemistry import (
 logger = logging.getLogger(__name__)
 
 import mdinterface.utils.map as pmap
-from mdinterface.core.topology import Atom
+from mdinterface.core.topology import Atom, Improper
 from mdinterface.io.read import read_lammps_data_file
 from mdinterface.utils.auxiliary import as_list, find_smallest_missing, round_list_to_sum
 from mdinterface.utils.rings import find_rings, get_rings_containing_atoms
@@ -705,47 +705,33 @@ class Specie(object):
             self._smap[atom_label] = existing_idx
 
     def _add_to_topology(self, bonds=None, angles=None, dihedrals=None, impropers=None):
-        if bonds is None:
-            bonds = []
-        if angles is None:
-            angles = []
-        if dihedrals is None:
-            dihedrals = []
-        if impropers is None:
-            impropers = []
+        """Add interactions, replacing those already stored over the same atoms."""
+        def atoms_of(item):
+            if isinstance(item, Improper):
+                return {frozenset(item.symbols)}
+            return {item.symbols, item.symbols[::-1]}
 
-        # check for uniqueness
-        new_bonds = []
-        new_angles = []
-        new_dihedrals = []
-        new_impropers = []
-        for bond in copy.deepcopy(bonds):
-            if not any(bond.__eq_strict__(bb) for bb in self._old_bonds):
-                new_bonds.append(bond)
-        
-        for angle in copy.deepcopy(angles):
-            if not any(angle.__eq_strict__(aa) for aa in self._old_angles):
-                new_angles.append(angle)
-                
-        for dihedral in copy.deepcopy(dihedrals):
-            if not any(dihedral.__eq_strict__(dd) for dd in self._old_dihedrals):
-                new_dihedrals.append(dihedral)
-                
-        for improper in copy.deepcopy(impropers):
-            if not any(improper.__eq_strict__(ii) for ii in self._old_impropers):
-                new_impropers.append(improper)
-        
-        # add to topology
-        self._old_bonds     += new_bonds
-        self._old_angles    += new_angles
-        self._old_dihedrals += new_dihedrals
-        self._old_impropers += new_impropers
-        
-        # update topology mapping
+        for name, items in (("bonds", bonds), ("angles", angles), ("dihedrals", dihedrals), ("impropers", impropers)):
+            items = [*as_list(items)] if items is not None else []
+            covered = set().union(*map(atoms_of, items))
+            setattr(self, f"_old_{name}",
+                    [old for old in getattr(self, f"_old_{name}") if not atoms_of(old) & covered] + items)
         self._update_topology_mappings()
-        
-        return
-    
+
+    def _split_labels(self):
+        """Give every atom its own label and every interaction its own item, keeping all parameters."""
+        labels = [f"{sid}_{index}" for index, sid in enumerate(self._sids)]
+
+        def instances(found, types):
+            return [types[t].replace(**{f"a{k + 1}": labels[i] for k, i in enumerate(ids)}) for ids, t in zip(*found)]
+
+        atoms = [self._stype[self._smap[sid]].replace(label=label) for sid, label in zip(self._sids, labels)]
+        regular = self._find_interactions(1, self._bmap) if self._bmap else [[], []]
+        extra = self._find_extra_bonds() if self._xmap else [[], []]
+        self._old_extra_bonds = instances(extra, self._btype)
+        self._setup_topology(atoms, instances(regular, self._btype), instances(self.angles, self._atype),
+                             instances(self.dihedrals, self._dtype), instances(self.impropers, self._itype))
+
     def _cleanup_topology(self):
         """
         Remove topology interactions that reference deleted atoms.

@@ -258,3 +258,33 @@ def test_charge_audit_normalizes_roundoff_without_erasing_partial_charges(monkey
         else:
             assert report['final_charge'] == 0
             assert report['correction_per_atom'] != 0
+
+
+def explicit_type_chain():
+    from pathlib import Path
+    from mdinterface.io.read import read_lammps_data_file
+    data = Path(__file__).parent.parent / "examples" / "polymer" / "data" / "mon1" / "monomer_1.lammps.lmp"
+    mon, atoms, bonds, angles, dihedrals, impropers = read_lammps_data_file(data)
+    mon.new_array("polymerize", np.zeros(len(mon), dtype=int))
+    mon.arrays["polymerize"][[26, 47]] = [1, 2]
+    mon.set_array("nominal_charge", (mon.numbers == 7).astype(int))
+    return Polymer(monomers=[mon], sequence=[0, 0, 0], bonds=bonds, angles=angles,
+                   dihedrals=dihedrals, impropers=impropers, name="PI")
+
+
+def test_junction_refinement_leaves_chain_ends_alone(monkeypatch):
+    chain = explicit_type_chain()
+    eps = [chain._stype[chain._smap[sid]].eps for sid in chain._sids]
+    near = set()
+    for _, center in chain.junction_bonds:
+        near.update(np.concatenate(chain.find_relevant_distances(4, centers=int(center))).tolist())
+    monkeypatch.setattr('mdinterface.core.polymer.run_ligpargen', parameterize_mock)
+    chain.refine_junctions(snippet_radius=6)
+    refined = [chain._stype[chain._smap[sid]].eps for sid in chain._sids]
+    assert all(refined[int(center)] == 0.1 for _, center in chain.junction_bonds)
+    assert all(refined[i] == eps[i] for i in range(len(eps)) if i not in near)
+    pairs, types = chain.bonds
+    junction = {frozenset(map(int, pair)) for pair in chain.junction_bonds}
+    assert all(chain._btype[t].kr == 100 for pair, t in zip(pairs, types) if frozenset(pair) in junction)
+    assert all(chain._btype[t].kr != 100 for pair, t in zip(pairs, types) if not set(pair) & near)
+    chain.validate_force_field()

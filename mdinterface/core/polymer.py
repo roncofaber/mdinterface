@@ -237,6 +237,8 @@ class Polymer(Specie):
 
         # Clean topology first to remove any invalid interactions from polymerization
         self._cleanup_topology()
+        if len(set(self._sids)) < len(self.atoms):
+            self._split_labels()
 
         # get charges and connection elements
         charges = self.charges
