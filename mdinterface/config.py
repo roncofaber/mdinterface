@@ -11,7 +11,7 @@ import os
 from platformdirs import user_config_dir
 
 def load_config():
-    config_dir = user_config_dir("mdinterface")
+    config_dir = os.path.expanduser(os.environ.get("MDINT_CONFIG_DIR") or user_config_dir("mdinterface"))
     user_config_file = os.path.join(config_dir, "config.ini")
     os.environ.setdefault("MDINT_CONFIG_DIR", config_dir)
 

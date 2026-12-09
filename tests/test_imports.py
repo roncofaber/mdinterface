@@ -63,6 +63,15 @@ def test_load_config_reads_user_file(tmp_path, monkeypatch):
     assert os.environ["MDINT_CONFIG_DIR"] == str(config_dir)
 
 
+def test_load_config_reads_mdint_config_dir(tmp_path, monkeypatch):
+    (tmp_path / "config.ini").write_text("[settings]\nBOSSdir = override-boss\n")
+    monkeypatch.setattr("mdinterface.config.user_config_dir", lambda appname: str(tmp_path / "unused"))
+    monkeypatch.delenv("BOSSdir", raising=False)
+    monkeypatch.setenv("MDINT_CONFIG_DIR", str(tmp_path))
+
+    assert load_config()["settings"]["BOSSdir"] == "override-boss"
+
+
 def test_load_config_preserves_environment_values(tmp_path, monkeypatch):
     config_dir = tmp_path / "mdinterface"
     config_dir.mkdir()

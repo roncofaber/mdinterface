@@ -12,6 +12,7 @@ All notable changes to mdinterface are documented here.
 
 ### Fixed
 - `SimCell.write_lammps()` with coefficients writes data files with the permissions set by the umask instead of `0600`, which hid them from group members on shared storage.
+- `load_config()` reads `config.ini` from `MDINT_CONFIG_DIR` when it is set, so the file read matches the path named in the LigParGen `BOSSdir` error.
 
 ## [2.1.0] - 2026-12-01
 
