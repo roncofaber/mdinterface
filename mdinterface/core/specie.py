@@ -16,6 +16,7 @@ import ase.build
 from ase.data import vdw_radii
 from ase.data.colors import jmol_colors
 import MDAnalysis as mda
+from MDAnalysis.core.topologyattrs import AtomAttr
 from rdkit import Chem
 from mdinterface.core.chemistry import (
     atoms_from_molecule, stored_molecule, perceive_molecule,
@@ -40,6 +41,13 @@ import numpy as np
 import networkx as nx
 
 #%%
+
+class SourceMolIDs(AtomAttr):
+    """Molecule IDs from a data file read with ``keep_ids``; -1 for atoms without one."""
+    attrname = "source_molids"
+    singular = "source_molid"
+    dtype = int
+
 
 class Specie(object):
     """
@@ -751,6 +759,8 @@ class Specie(object):
         types, indexes = self.get_atom_types(return_index=True)
         uni.add_TopologyAttr("types", types)
         uni.add_TopologyAttr("type_index", indexes)
+        molids = self.atoms.arrays.get("mol-id") if getattr(self, "_kept_types", {}) else None
+        uni.add_TopologyAttr(SourceMolIDs(np.full(len(self.atoms), -1) if molids is None else np.asarray(molids, dtype=int)))
         
         # populate with bonds and angles
         for att in ["bonds", "angles", "dihedrals", "impropers"]:
@@ -807,6 +817,12 @@ class Specie(object):
                     atom.SetAtomMapNum(atom.GetAtomMapNum() + repetition * map_stride)
                 combined = Chem.CombineMols(combined, extra)
             store_molecule(atoms, combined)
+
+        if multiplier > 1 and getattr(self, "_kept_types", {}) and "mol-id" in atoms.arrays:
+            ids = self.atoms.arrays["mol-id"]
+            span = ids.max() - ids.min() + 1
+            atoms.set_array("mol-id", np.concatenate([ids + copy * span for copy in range(multiplier)]))
+            logger.warning("%s: tiled copies of a kept species get new molecule IDs after the file's.", self.resname)
 
         if "mdinterface_bonds" in atoms.info:
             count = len(self.atoms)

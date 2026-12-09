@@ -98,7 +98,7 @@ class DATAWriter(base.WriterBase):
         types = np.array([self.type_map.ids["atoms"][t] for t in atoms.types])
         t_l = len(str(len(self.type_map.types["atoms"])))
 
-        moltags = atoms.resindices
+        moltags = _molecule_tags(atoms)
         m_l = len(str(moltags.max()))+1
     
         coordinates, images = _wrap(atoms.positions, atoms.dimensions)
@@ -283,6 +283,38 @@ class DATAWriter(base.WriterBase):
 
             if has_velocities:
                 self._write_velocities(atoms)
+
+
+def _molecule_tags(atoms):
+    """Molecule IDs: one per residue, except kept species, which keep their file IDs.
+
+    A kept species whose IDs are already taken, and every other residue, is numbered after the highest kept ID.
+    """
+    resindices = atoms.resindices
+    source = getattr(atoms, "source_molids", None)
+    if source is None or not np.any(source >= 0):
+        return resindices
+    keys, first, inverse = np.unique(np.column_stack([resindices, source]), axis=0,
+                                     return_index=True, return_inverse=True)
+    inverse = inverse.ravel()
+    residues = {}
+    for molecule in np.argsort(first):
+        residues.setdefault(keys[molecule][0], []).append(molecule)
+    tags, claimed, pending, collided = np.empty(len(keys), dtype=int), set(), [], False
+    for molecules in residues.values():
+        ids = {int(keys[molecule][1]) for molecule in molecules}
+        if -1 in ids:
+            pending.extend(molecules)
+        elif claimed.isdisjoint(ids):
+            claimed |= ids
+            tags[molecules] = keys[molecules, 1]
+        else:
+            collided = True
+            pending.extend(molecules)
+    if collided:
+        logger.warning("Kept molecule IDs collide with an earlier species; its molecules are numbered after the highest kept ID.")
+    tags[pending] = max(claimed) + 1 + np.arange(len(pending))
+    return tags[inverse]
 
 
 def _wrap(positions, dimensions):

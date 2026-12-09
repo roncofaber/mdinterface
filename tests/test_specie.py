@@ -421,3 +421,10 @@ def test_periodic_lammps_data_keeps_the_box_and_positions_from_its_origin(tmp_pa
     raw = ase.io.read(KEEP_IDS, format="lammps-data", atom_style="full").positions
     assert np.allclose(specie.atoms.positions, raw + [10, 0, 0])
     assert np.allclose(specie.atoms.cell.lengths(), 30) and specie.atoms.pbc.all()
+
+
+def test_tiled_kept_species_gives_each_copy_new_molecule_ids():
+    specie = Specie(lammps_data=KEEP_IDS, pbc=True)
+    ids = specie.atoms.arrays["mol-id"].copy()
+    specie.repeat((2, 1, 1))
+    assert list(specie.to_universe().atoms.source_molids) == list(ids) + list(ids + 8)

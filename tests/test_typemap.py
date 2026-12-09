@@ -192,3 +192,10 @@ def test_zero_interactions_false_leaves_out_zero_angles_dihedrals_and_impropers(
     assert all(f" {count}  {kind}\n" in text for count, kind in ((11, "bonds"), (7, "angles"),
                                                                 (0, "dihedrals"), (0, "impropers")))
     assert sorted(_sections(lean)["Dihedral Coeffs"]) == [1, 2]
+
+
+def test_kept_species_keep_their_molecule_ids_and_a_colliding_copy_is_numbered_after(tmp_path):
+    out = _write(tmp_path, _kept(), _kept())
+    source = mda.Universe(str(KEEP_IDS), format="DATA").atoms.resids
+    written = mda.Universe(str(out), format="DATA").atoms.resids
+    assert list(written) == list(source) + list(source + source.max())
