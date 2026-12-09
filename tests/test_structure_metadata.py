@@ -135,9 +135,9 @@ def test_torsion_export_matches_coefficients_and_metadata(tmp_path):
     dihedral = Dihedral('C', 'C', 'C', 'C', A1=1, A2=2, A3=3, A4=4)
     improper = Improper('C', 'C', 'C', 'C', K=2, d=-1, n=2)
     atom = Atom('C', eps=0.1, sig=3)
-    atom.set_resname('TEST')
-    dihedral.set_id(17)
-    improper.set_id(29)
+    atom._assign(resname='TEST')
+    dihedral._assign(id=17)
+    improper._assign(id=29)
     path = tmp_path / 'torsions.lammps'
     with DATAWriter(str(path)) as writer:
         writer.write(universe.atoms)

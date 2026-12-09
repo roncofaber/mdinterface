@@ -265,12 +265,6 @@ def test_atom_types_from_reader_merge_without_keep_ids():
     assert len(specie._stype) == 10
 
 
-def test_kept_type_edits_reach_the_table():
-    specie = Specie(lammps_data=KEEP_IDS)
-    specie._stype[0].update(eps=0.5)
-    assert specie._kept_types["atoms"][1].eps == 0.5
-
-
 def test_lammps_data_without_pair_coeffs_loads_unset(tmp_path, caplog, monkeypatch):
     monkeypatch.setattr(logging.getLogger("mdinterface"), "propagate", True)
     path, text = _water_data(tmp_path)
@@ -395,8 +389,8 @@ def test_reparameterization_clears_source_ids_from_ligpargen_output():
     from mdinterface.database import Hydronium
     specie = Hydronium()
     staged, attributes = specie._parameterization_copy()
-    staged._btype[0].source_id = 3
-    staged._stype[0].source_id = 2
+    staged._old_bonds = [bond.replace(source_id=3) for bond in staged._old_bonds]
+    staged._stype[0] = staged._stype[0].replace(source_id=2)
     specie._apply_parameterization(staged, attributes)
     assert all(t.source_id is None for t in specie._stype + specie._btype + specie._old_bonds)
 
@@ -409,7 +403,7 @@ def test_lammps_data_adds_missing_angles_and_dihedrals_with_zero_coefficients(tm
     specie.validate_force_field()
     assert len(specie.dihedrals[0]) == 2
     assert len(specie.angles[0]) == 8
-    assert [t.values for t in specie._dtype if t.source_id is None] == [[0.0, 0.0, 0.0, 0.0, None]]
+    assert [t.values for t in specie._dtype if t.source_id is None] == [(0.0, 0.0, 0.0, 0.0, None)]
     assert [list(t.values) for t in specie._atype if t.source_id is None] == [[0.0, 0.0]]
 
 

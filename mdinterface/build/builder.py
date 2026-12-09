@@ -170,8 +170,7 @@ class SimCell:
         key = slab_sp._definition_key()
         slab_idx = sum(1 for lay in self._layers if isinstance(lay, SlabCompartment))
         suffix = f"_s{slab_idx}"
-        for atom in slab_sp._stype:
-            atom.set_label(atom.label + suffix)
+        slab_sp._stype = [atom.replace(label=atom.label + suffix) for atom in slab_sp._stype]
         self._register(slab_sp, keys=[key])
         self._layers.append(SlabCompartment(species=slab_sp, nlayers=nlayers, label="slab"))
         logger.info("  + slab     %s,  %d layer(s)",
@@ -203,8 +202,7 @@ class SimCell:
         key = slab_sp._definition_key()
         slab_idx = sum(1 for lay in self._layers if isinstance(lay, SlabCompartment))
         suffix = f"_s{slab_idx}"
-        for atom in slab_sp._stype:
-            atom.set_label(atom.label + suffix)
+        slab_sp._stype = [atom.replace(label=atom.label + suffix) for atom in slab_sp._stype]
         self._register(slab_sp, keys=[key])
         self._layers.append(SlabCompartment(species=slab_sp, nlayers=nlayers, label="prebuilt"))
         logger.info("  + prebuilt %s,  %d layer(s)",
@@ -1081,7 +1079,7 @@ class SimCell:
                         nitems[attribute].append(attr.id)
                     else:
                         idx = find_smallest_missing(nitems[attribute], start=1)
-                        attr.set_id(idx)
+                        attr._assign(id=idx)
                         nitems[attribute].append(attr.id)
 
         # Sort atom types alphabetically by extended label.
@@ -1093,7 +1091,7 @@ class SimCell:
         for specie in self._all_species:
             for stype in specie._stype:
                 idx = np.argwhere(stype.extended_label == np.array(atom_types))[0][0]
-                stype.set_id(idx + 1)
+                stype._assign(id=idx + 1)
 
         logger.debug(
             "  >> %d species,  %d atom types,  %d bond,  %d angle,  %d dihedral,  %d improper",

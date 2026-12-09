@@ -46,7 +46,7 @@ def test_invalid_parameters_are_rejected_atomically(monkeypatch):
     before = snapshot(specie)
     def bad(*args, **kwargs):
         result = parameterize_mock(*args, **kwargs)
-        result[1][0].eps = None
+        result[1][0] = result[1][0].replace(eps=None)
         return result
     monkeypatch.setattr('mdinterface.externals.ligpargen.run_ligpargen', bad)
     with pytest.raises(ValueError, match='pair parameters'):

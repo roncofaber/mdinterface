@@ -329,14 +329,6 @@ class TestMatchCell:
 
 class TestSlabSuffixes:
 
-    def test_two_slabs_get_distinct_suffixes(self, water):
-        for sp, idx in [(water.copy(), 0), (water.copy(), 1)]:
-            suffix = f"_s{idx}"
-            for atom in sp._stype:
-                atom.set_label(atom.label + suffix)
-            for atom in sp._stype:
-                assert atom.label.endswith(suffix)
-
     def test_slab_suffix_increments(self, water):
         b = SimCell(xysize=[20, 20])
         b.add_slab(water)

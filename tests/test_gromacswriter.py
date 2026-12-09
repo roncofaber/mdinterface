@@ -95,15 +95,15 @@ def test_invalid_parameters_preserve_existing_output(tmp_path, kind):
     elif kind == 'nonfinite':
         specie.atoms.set_initial_charges(np.full(len(specie.atoms), np.nan))
     elif kind == 'missing_bond':
-        specie._btype[0].kr = None
+        specie._btype[0] = specie._btype[0].replace(kr=None)
     elif kind == 'fifth_term':
-        specie._dtype[0].update(A5=1)
+        specie._dtype[0] = specie._dtype[0].replace(A5=1)
     else:
         specie = parameterized('C=C')
         ids = find_improper_idxs(specie.graph)[0]
         labels = tuple(specie._sids[ids])
         imp = Improper(*labels, K=1, d=1, n=2)
-        imp._d = 0
+        object.__setattr__(imp, "d", 0)
         specie._itype = [imp]
         specie._imap = {labels: 0}
     path = tmp_path / 'm.itp'

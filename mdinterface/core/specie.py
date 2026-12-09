@@ -483,8 +483,8 @@ class Specie(object):
              [*as_list(impropers)], declared or {}))
         if not keep_ids:
             declared = {}
-            for item in [*atoms, *bonds, *angles, *dihedrals, *impropers]:
-                item.source_id = None
+            atoms, bonds, angles, dihedrals, impropers = (
+                [item.replace(source_id=None) for item in items] for items in (atoms, bonds, angles, dihedrals, impropers))
         self._kept_types = declared
 
         self._stype, index = pmap.map_types(atoms, declared.get("atoms"))
@@ -522,17 +522,15 @@ class Specie(object):
         
         for declared in getattr(self, "_kept_types", {}).values():
             for attr in declared.values():
-                attr.set_formula(formula)
-                attr.set_resname(self.resname)
+                attr._assign(formula=formula, resname=self.resname)
 
         for attributes in ["_btype", "_atype", "_dtype", "_itype", "_stype"]:
             attr_type = []
             for attr in self.__getattribute__(attributes):
-                attr.set_formula(formula)
-                attr.set_resname(self.resname)
+                attr._assign(formula=formula, resname=self.resname)
                 if attr.id is None or attr.id in attr_type:
                     idx = find_smallest_missing(attr_type, start=1)
-                    attr.set_id(idx)
+                    attr._assign(id=idx)
                 else:
                     idx = attr.id
                 attr_type.append(idx)
@@ -565,9 +563,7 @@ class Specie(object):
                 (idx for idx, a in enumerate(self._stype) if a == new_atom),
                 None)
             if existing_idx is None:
-                added = copy.deepcopy(new_atom)
-                added.set_label(atom_label)
-                self._stype.append(added)
+                self._stype.append(new_atom.replace(label=atom_label))
                 existing_idx = len(self._stype) - 1
             self._smap[atom_label] = existing_idx
 
@@ -1121,9 +1117,10 @@ class Specie(object):
                            "the data file are dropped.", self.resname)
             self._kept_types = {}
         # LigParGen output is read as a data file, so its type numbers arrive as source IDs
-        for item in [*self._stype, *self._btype, *self._atype, *self._dtype, *self._itype,
-                     *self._old_bonds, *self._old_angles, *self._old_dihedrals, *self._old_impropers]:
-            item.source_id = None
+        self._stype = [atom.replace(source_id=None) for atom in self._stype]
+        for name in ("bonds", "angles", "dihedrals", "impropers"):
+            setattr(self, f"_old_{name}", [item.replace(source_id=None) for item in getattr(self, f"_old_{name}")])
+        self._update_topology_mappings()
 
     def parameterize(self, snippet_radius=12, charge_correction="none",
                      cap_element="H", segment_size=200):

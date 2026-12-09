@@ -196,20 +196,12 @@ def generate_missing_interactions(nas, interaction_type):
         # topology attribute already existing in map
         if stypes in interaction_type_map or stypes_rev in interaction_type_map:
             if stypes in interaction_type_map:
-                ninteraction = interaction_type_map[stypes].copy()
+                ninteraction = interaction_type_map[stypes]
             else:
-                ninteraction = interaction_type_map[stypes_rev].copy()
+                ninteraction = interaction_type_map[stypes_rev]
                 mss_interaction = mss_interaction[::-1]
 
-            a1, a2, *rest = mss_interaction
-
-            ninteraction._a1 = a1
-            ninteraction._a2 = a2
-
-            if num_atoms > 2:
-                ninteraction._a3 = rest[0]
-            if num_atoms > 3:
-                ninteraction._a4 = rest[1]
+            ninteraction = ninteraction.replace(**{f"a{i + 1}": label for i, label in enumerate(mss_interaction)})
             new_interactions.append(ninteraction)
 
         # new topology attribute — type not yet defined, create bare object

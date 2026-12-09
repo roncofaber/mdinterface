@@ -117,18 +117,17 @@ class Polymer(Specie):
             atoms = monomer.atoms.copy()
             types = []
             for atom_index, sid in enumerate(monomer._sids):
-                atom_type = monomer._stype[monomer._smap[sid]].copy()
-                atom_type.set_label(f"{atom_type.symbol}_M{index}_{atom_index}" if inherit else str(sid))
-                types.append(atom_type)
+                atom_type = monomer._stype[monomer._smap[sid]]
+                types.append(atom_type.replace(label=f"{atom_type.symbol}_M{index}_{atom_index}" if inherit else str(sid)))
             atoms.set_array("stype", np.array(types, dtype=object))
             if inherit:
                 for key, type_key in (("bonds", "_btype"), ("angles", "_atype"),
                                       ("dihedrals", "_dtype"), ("impropers", "_itype")):
                     interactions, type_indices = getattr(monomer, key)
                     for indices, type_index in zip(interactions, type_indices):
-                        parameter = getattr(monomer, type_key)[type_index].copy()
-                        parameter.update(**{f"a{i + 1}": types[atom_index].label for i, atom_index in enumerate(indices)})
-                        inherited[key].append(parameter)
+                        parameter = getattr(monomer, type_key)[type_index]
+                        inherited[key].append(parameter.replace(
+                            **{f"a{i + 1}": types[atom_index].label for i, atom_index in enumerate(indices)}))
             prepared.append(atoms)
         return prepared, inherited
 

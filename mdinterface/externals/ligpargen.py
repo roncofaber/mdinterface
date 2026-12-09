@@ -355,8 +355,8 @@ def run_ligpargen(system, charge=None, is_snippet=False):
             output_file, is_snippet=is_snippet)
         if not np.array_equal(original_numbers, system.numbers):
             raise ValueError("LigParGen output atom ordering differs from the input.")
-        for item in [*atoms, *bonds, *angles, *dihedrals, *impropers]:
-            item.source_id = None
+        atoms, bonds, angles, dihedrals, impropers = (
+            [item.replace(source_id=None) for item in items] for items in (atoms, bonds, angles, dihedrals, impropers))
     except Exception as e:
         raise LigParGenError(
             f"LigParGen output could not be read from {output_file}",
@@ -490,8 +490,7 @@ def _refine_large_specie_topology(specie, snippet_radius, cap_element, segment_s
         seg_charges = sn_sys.get_initial_charges()
         for pos, orig_idx in enumerate(seg_indices):
             charges[orig_idx]            = seg_charges[pos]
-            atom_types_ordered[orig_idx] = sn_atypes[pos]
-            atom_types_ordered[orig_idx].set_label(real_sids[pos])
+            atom_types_ordered[orig_idx] = sn_atypes[pos].replace(label=real_sids[pos])
 
     # ------------------------------------------------------------------
     # 3. Rebuild topology from assembled segment results
