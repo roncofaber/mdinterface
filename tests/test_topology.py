@@ -99,3 +99,31 @@ class TestImproper:
     def test_invalid_n_raises(self):
         with pytest.raises(AssertionError):
             Improper("C", "O", "N", "H", K=1.0, d=1, n=9)
+
+
+def test_definition_is_orientation_independent():
+    assert Bond("C_1", "H_2", 340.0, 1.09).definition == Bond("H_9", "C_8", 340.0, 1.09).definition
+    assert Angle("H_1", "C_2", "O_3", 35.0, 109.5).definition == Angle("O_3", "C_2", "H_1", 35.0, 109.5).definition
+    assert Dihedral("H_1", "C_2", "C_3", "O_4", 0.1, 0.2, 0.3, 0.0).definition == \
+        Dihedral("O_4", "C_3", "C_2", "H_1", 0.1, 0.2, 0.3, 0.0).definition
+    assert Improper("C_1", "C_2", "C_3", "H_4", K=2.5, d=-1, n=2).definition == \
+        Improper("C_1", "C_5", "C_6", "C_7", K=2.5, d=-1, n=2).definition
+
+
+def test_coefficients_ignore_elements():
+    a = Dihedral("H_1", "C_2", "C_3", "H_4", 0.1, 0.2, 0.3, 0.0)
+    b = Dihedral("H_1", "C_2", "C_3", "C_4", 0.1, 0.2, 0.3, 0.0)
+    assert a.definition != b.definition and a.coefficients == b.coefficients
+    assert Atom("Pt", eps=7.8, sig=2.53461).coefficients == ("Pt", 7.8, 2.53461)
+
+
+def test_source_id_and_mass_survive_copy():
+    atom = Atom("Pt", label="Pt_000", eps=7.8, sig=2.53461, mass=195.084, source_id=10)
+    clone = atom.copy()
+    assert (clone.source_id, clone.mass) == (10, 195.084)
+    assert Bond("C_1", "H_2", 340.0, 1.09, source_id=3).copy().source_id == 3
+
+
+def test_equality_uses_definition():
+    assert Atom("C", label="C_1", eps=0.07, sig=3.55) == Atom("C", label="C_9", eps=0.07, sig=3.55, source_id=4)
+    assert len({Bond("C_1", "H_2", 340.0, 1.09), Bond("H_3", "C_4", 340.0, 1.09)}) == 1

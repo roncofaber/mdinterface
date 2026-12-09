@@ -15,13 +15,32 @@ import copy
 
 class Topology(object):
     
-    def __init__(self, resname=None, formula=None, topid=None):
+    def __init__(self, resname=None, formula=None, topid=None, source_id=None):
         
         self.set_id(topid)
+        self.source_id = source_id
         self._formula = formula
         self._resname = resname
         
         return
+
+    @property
+    def coefficients(self):
+        """Parameters of this type, without the elements it applies to."""
+        return tuple(self.values)
+
+    @property
+    def definition(self):
+        """Hashable description of what LAMMPS sees for this type: elements and coefficients."""
+        return (min(self.elements, self.elements[::-1]), self.coefficients)
+
+    def __eq__(self, other):
+        if not isinstance(other, Topology):
+            return NotImplemented
+        return self.definition == other.definition
+
+    def __hash__(self):
+        return hash(self.definition)
     
     @property
     def id(self):
@@ -52,11 +71,12 @@ class Topology(object):
 
 class Atom(Topology):
     def __init__(self, symbol, label=None, eps=None, sig=None,
-                 atoid=None):
+                 atoid=None, mass=None, source_id=None):
         
-        super().__init__(topid=atoid)
+        super().__init__(topid=atoid, source_id=source_id)
         
         self.symbol  = symbol
+        self.mass = mass
         
         self.eps = eps
         self.sig = sig
@@ -83,10 +103,14 @@ class Atom(Topology):
     def __repr__(self):
         return f"{self.__class__.__name__}({self.label}, eps={self.eps}, sig={self.sig})"
     
-    # TODO CHANGE BACK IF DOESN'T WORK
-    def __eq__(self, other):
-        return self.eps == other.eps and self.sig == other.sig and self.symbol == other.symbol
-    
+    @property
+    def coefficients(self):
+        return (self.symbol, self.eps, self.sig)
+
+    @property
+    def definition(self):
+        return self.coefficients
+
     def update(self, symbol=None, label=None, eps=None, sig=None):
         """Update atom properties based on provided values."""
         if symbol is not None:
@@ -103,14 +127,11 @@ class Atom(Topology):
 
         return
 
-    # def __eq__(self, other):
-    #     return self.eps == other.eps and self.sig == other.sig and self.label == other.label
-    
 #%%
 
 class Bond(Topology):
-    def __init__(self, a1, a2, kr=None, r0=None):
-        super().__init__()
+    def __init__(self, a1, a2, kr=None, r0=None, source_id=None):
+        super().__init__(source_id=source_id)
         self._a1 = a1
         self._a2 = a2
         self.kr = kr
@@ -127,10 +148,6 @@ class Bond(Topology):
     def elements(self):
         return self._a1.split('_')[0], self._a2.split('_')[0]
 
-    def __eq__(self, other):
-        return (self.kr == other.kr and self.r0 == other.r0 and
-                (self.elements == other.elements or self.elements == other.elements[::-1]))
-    
     @property
     def values(self):
         return self.kr, self.r0
@@ -160,8 +177,8 @@ class Bond(Topology):
 
 
 class Angle(Topology):
-    def __init__(self, a1, a2, a3, kr=None, theta0=None):
-        super().__init__()
+    def __init__(self, a1, a2, a3, kr=None, theta0=None, source_id=None):
+        super().__init__(source_id=source_id)
         self._a1 = a1
         self._a2 = a2
         self._a3 = a3
@@ -183,10 +200,6 @@ class Angle(Topology):
     def __repr__(self):
         return f"{self.__class__.__name__}({'-'.join(self.symbols)}, kr={self.kr}, theta0={self.theta0})"
 
-    def __eq__(self, other):
-        return (self.kr == other.kr and self.theta0 == other.theta0 and
-                (self.elements == other.elements or self.elements == other.elements[::-1]))
-    
     def __eq_strict__(self, other):
         return (self.kr == other.kr and self.theta0 == other.theta0 and
                 (self.symbols == other.symbols or self.symbols == other.symbols[::-1]))
@@ -215,8 +228,8 @@ class Angle(Topology):
 
 
 class Dihedral(Topology):
-    def __init__(self, a1, a2, a3, a4, A1=None, A2=None, A3=None, A4=None, A5=None):
-        super().__init__()
+    def __init__(self, a1, a2, a3, a4, A1=None, A2=None, A3=None, A4=None, A5=None, source_id=None):
+        super().__init__(source_id=source_id)
         self._a1 = a1
         self._a2 = a2
         self._a3 = a3
@@ -241,10 +254,6 @@ class Dihedral(Topology):
         values = '|'.join([str(ii) for ii in self._values])
         return f"{self.__class__.__name__}({symbols}, A={values})"
 
-    def __eq__(self, other):
-        return (self.values == other.values and
-                (self.elements == other.elements or self.elements == other.elements[::-1]))
-    
     def __eq_strict__(self, other):
         return (self.values == other.values and
                 (self.symbols == other.symbols or self.symbols == other.symbols[::-1]))
@@ -294,8 +303,8 @@ class Dihedral(Topology):
 
 
 class Improper(Topology):
-    def __init__(self, a1, a2="x", a3="x", a4="x", K=None, d=None, n=None):
-        super().__init__()
+    def __init__(self, a1, a2="x", a3="x", a4="x", K=None, d=None, n=None, source_id=None):
+        super().__init__(source_id=source_id)
         self._a1 = a1
         self._a2 = a2
         self._a3 = a3
@@ -321,10 +330,10 @@ class Improper(Topology):
         values = '|'.join([str(ii) for ii in self.values])
         return f"{self.__class__.__name__}({symbols}, K,d,n={values})"
 
-    def __eq__(self, other):
-        return (self.values == other.values and
-                self._a1.split('_')[0] == other._a1.split('_')[0])
-    
+    @property
+    def definition(self):
+        return (self._a1.split('_')[0], self.coefficients)
+
     def __eq_strict__(self, other):
         return self.values == other.values and self.symbols == other.symbols
 
