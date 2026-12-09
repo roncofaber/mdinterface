@@ -125,8 +125,18 @@ def test_source_id_and_mass_survive_copy():
 
 
 def test_equality_uses_definition():
-    assert Atom("C", label="C_1", eps=0.07, sig=3.55) == Atom("C", label="C_9", eps=0.07, sig=3.55, source_id=4)
+    assert Atom("C", label="C_1", eps=0.07, sig=3.55) == Atom("C", label="C_9", eps=0.07, sig=3.55)
     assert len({Bond("C_1", "H_2", 340.0, 1.09), Bond("H_3", "C_4", 340.0, 1.09)}) == 1
+
+
+def test_equality_tells_apart_source_ids_masses_and_classes():
+    pt = dict(eps=7.8, sig=2.53461, mass=195.084)
+    assert len({Atom("Pt", source_id=10, **pt), Atom("Pt", source_id=11, **pt)}) == 2
+    assert Atom("H", eps=0.0, sig=0.0, mass=1.008) != Atom("H", eps=0.0, sig=0.0, mass=2.014)
+
+    class Twin(Bond):
+        pass
+    assert Bond("C", "H", 340.0, 1.09) != Twin("C", "H", 340.0, 1.09)
 
 
 def test_map_types_merges_by_definition():

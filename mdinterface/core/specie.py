@@ -406,7 +406,7 @@ class Specie(object):
         labels, indices = self.get_atom_types(return_index=True)
         atoms = tuple(
             (str(label), int(number), float(mass), float(charge),
-             self._stype[index].eps, self._stype[index].sig)
+             self._stype[index].eps, self._stype[index].sig, self._stype[index].source_id)
             for label, index, number, mass, charge in zip(
                 labels, indices, self.atoms.numbers, self.atoms.get_masses(), self.charges)
         )
@@ -417,7 +417,7 @@ class Specie(object):
             members, types = getattr(self, name)
             parameters = getattr(self, key)
             interactions.append(tuple(
-                (tuple(int(i) for i in ids), tuple(parameters[tid].values))
+                (tuple(int(i) for i in ids), tuple(parameters[tid].values), parameters[tid].source_id)
                 for ids, tid in zip(members, types)
             ))
         return atoms, edges, tuple(interactions)

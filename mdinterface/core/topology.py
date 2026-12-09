@@ -31,8 +31,8 @@ class Topology(object):
 
     @property
     def definition(self):
-        """Hashable description of what LAMMPS sees for this type: elements and coefficients."""
-        return (min(self.elements, self.elements[::-1]), self.coefficients)
+        """Hashable description of what is written for this type: class, file type ID, elements and coefficients."""
+        return (type(self), self.source_id, min(self.elements, self.elements[::-1]), self.coefficients)
 
     def __eq__(self, other):
         if not isinstance(other, Topology):
@@ -109,7 +109,7 @@ class Atom(Topology):
 
     @property
     def definition(self):
-        return self.coefficients
+        return (type(self), self.source_id, self.coefficients, self.mass)
 
     def update(self, symbol=None, label=None, eps=None, sig=None):
         """Update atom properties based on provided values."""
@@ -332,7 +332,7 @@ class Improper(Topology):
 
     @property
     def definition(self):
-        return (self._a1.split('_')[0], self.coefficients)
+        return (type(self), self.source_id, self._a1.split('_')[0], self.coefficients)
 
     def __eq_strict__(self, other):
         return self.values == other.values and self.symbols == other.symbols
