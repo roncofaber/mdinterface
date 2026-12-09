@@ -98,6 +98,16 @@ co2 = Specie(mol, charges=[-0.3298, 0.6596, -0.3298])
 # ... set atom types, bonds, angles as needed
 ```
 
+## Reading a LAMMPS data file
+
+```python
+system = Specie(lammps_data="system.data")
+```
+
+The reader accepts `full` and `atomic` atom styles, `lj/cut` or `lj/charmm` pair coefficients, harmonic bonds and angles, OPLS or `multi/harmonic` dihedrals and CVFF impropers, as written by LAMMPS `write_data` or by mdinterface; other styles raise `ValueError`. `lj/charmm` rows load when their 1-4 parameters equal eps and sigma. A `Specie` stores per-type LJ parameters only, so set the mixing rule and 1-4 scaling in the LAMMPS input.
+
+Each atom type in the file stays a separate type in file order, even when two types share element and parameters, such as two electrodes. Pass `keep_ids=False` to merge identical types. `SimCell.write_lammps()` renumbers types (see [Output](simcell.md#output)), so read type IDs for LAMMPS groups from its `metadata` file.
+
 ## Generating OPLS-AA parameters with LigParGen
 
 For organic molecules, `mdinterface` can call LigParGen to obtain OPLS-AA force-field parameters automatically:

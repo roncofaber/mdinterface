@@ -239,6 +239,43 @@ def test_lammps_data_reads_charmm_pair_coeffs_with_matching_1_4_terms(tmp_path):
         Specie(lammps_data=path)
 
 
+def test_lammps_data_keeps_identical_atom_types_in_file_order(tmp_path):
+    path = tmp_path / "electrodes.data"
+    path.write_text("""LAMMPS data file
+
+4 atoms
+4 atom types
+
+0 20 xlo xhi
+0 20 ylo yhi
+0 20 zlo zhi
+
+Masses
+
+1 12.011
+2 195.084
+3 15.999
+4 195.084
+
+Pair Coeffs
+
+1 0.07 3.55
+2 7.8 2.53461
+3 0.102 3.188
+4 7.8 2.53461
+
+Atoms # full
+
+1 1 4 0.0 1.0 1.0 1.0
+2 1 2 0.0 5.0 1.0 1.0
+3 1 1 0.0 9.0 1.0 1.0
+4 1 4 0.0 13.0 1.0 1.0
+""")
+    kept = Specie(lammps_data=path)._stype
+    assert [atom.label for atom in kept] == ["C_002", "Pt_001", "Pt_000"]
+    assert len(Specie(lammps_data=path, keep_ids=False)._stype) == 2
+
+
 def test_lammps_data_without_pair_coeffs_loads_unset(tmp_path, caplog, monkeypatch):
     monkeypatch.setattr(logging.getLogger("mdinterface"), "propagate", True)
     path, text = _water_data(tmp_path)

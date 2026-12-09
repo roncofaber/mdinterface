@@ -106,8 +106,10 @@ class Specie(object):
         Remove the Z-coordinate component from atom positions.
     calc : ase.Calculator, optional
         ASE calculator to attach to the ``ase.Atoms`` object.
-    keep_ids : bool, default False
-        Preserve atom IDs as read from the input rather than re-indexing.
+    keep_ids : bool, optional
+        Keep one atom type per input type, in input order, instead of merging
+        types with identical element and LJ parameters. Defaults to ``True``
+        for ``lammps_data`` and ``False`` otherwise.
     smiles : str, optional
         Explicit SMILES input, including formal charges and stereochemistry.
         Cannot be combined with ``atoms`` or ``lammps_data``. Hydrogens and
@@ -140,7 +142,7 @@ class Specie(object):
                  angles=None, dihedrals=None, impropers=None, lj=None, cutoff=1.0,
                  name=None, lammps_data=None, fix_missing=False, chg_scaling=1.0,
                  pbc=False, ligpargen=False, tot_charge=None, prune_z=False,
-                 calc=None, keep_ids=False, smiles=None, seed=0):
+                 calc=None, keep_ids=None, smiles=None, seed=0):
 
         # store int. variables
         self.cutoff = cutoff
@@ -157,6 +159,8 @@ class Specie(object):
             atoms = atoms_from_molecule(atoms, seed=seed)
         
         # if file provided, read it
+        if keep_ids is None:
+            keep_ids = lammps_data is not None
         if lammps_data is not None:
             atoms, atom_types, bonds, angles, dihedrals, impropers = read_lammps_data_file(lammps_data)
         else:

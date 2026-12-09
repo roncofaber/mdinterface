@@ -8,6 +8,7 @@ All notable changes to mdinterface are documented here.
 - `Specie(lammps_data=...)` and `read_lammps_data_file()` read `lj/charmm` Pair Coeffs and PairIJ Coeffs, such as LAMMPS `write_data` output for `lj/charmm/coul/long`, when the 1-4 parameters equal eps and sigma, and raise `ValueError` when they differ.
 
 ### Changed
+- `Specie(lammps_data=...)` keeps each atom type of the file as a separate type in file order, so types with identical element and LJ parameters, such as two electrodes, no longer merge; pass `keep_ids=False` to merge them.
 - The LigParGen error for a missing `BOSSdir` names a leftover pre-2.0 `BOSS_CONTAINER` config key, which is no longer read.
 
 ### Fixed
