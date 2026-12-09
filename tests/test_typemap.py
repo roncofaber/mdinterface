@@ -176,15 +176,19 @@ def test_atomic_style_ignores_bonded_conflicts(tmp_path):
     _write(tmp_path, *species, name="atomic.data", atom_style="atomic")
 
 
-def test_zero_dihedrals_false_leaves_out_all_zero_dihedrals(tmp_path):
+def test_zero_interactions_false_leaves_out_zero_angles_dihedrals_and_impropers(tmp_path):
     path = tmp_path / "zero.data"
     text = KEEP_IDS.read_text().replace("2 dihedrals\n", "1 dihedrals\n").replace("2 1 5 2 3 6\n", "")
-    path.write_text(text.replace("1 1.3 -0.05 0.2 0.0\n", "1 0.0 0.0 0.0 0.0\n"))
+    text = text.replace("8 angles\n", "7 angles\n").replace("8 3 12 11 13\n", "")
+    text = text.replace("1 1.3 -0.05 0.2 0.0\n", "1 0.0 0.0 0.0 0.0\n").replace("1 2.5 -1 2\n", "1 0.0 -1 2\n")
+    path.write_text(text)
     specie = Specie(lammps_data=path)
     specie.atoms.set_cell([30, 30, 30])
     specie.atoms.pbc = True
     full = mda.Universe(_write(tmp_path, specie), format="DATA")
-    assert len(full.dihedrals) == 2
-    lean = _write(tmp_path, specie, name="lean.data", zero_dihedrals=False)
-    assert "0  dihedrals" in lean.read_text()
+    assert (len(full.angles), len(full.dihedrals), len(full.impropers)) == (8, 2, 2)
+    lean = _write(tmp_path, specie, name="lean.data", zero_interactions=False)
+    text = lean.read_text()
+    assert all(f" {count}  {kind}\n" in text for count, kind in ((11, "bonds"), (7, "angles"),
+                                                                (0, "dihedrals"), (0, "impropers")))
     assert sorted(_sections(lean)["Dihedral Coeffs"]) == [1, 2]

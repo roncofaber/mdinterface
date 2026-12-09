@@ -9,6 +9,8 @@ Created on Mon Oct 28 11:30:04 2024
 # not repo
 
 # repo
+import itertools
+
 from mdinterface.core.topology import Bond, Angle, Dihedral
 from mdinterface.utils.graphs import find_unique_paths_of_length, find_improper_idxs
 #%%
@@ -85,6 +87,23 @@ def find_missing_angles(nas):
             missing.append(tuple(nas._sids[ii] for ii in tmp_ang_tuple))
     return missing
 
+def _neighbors(bonds):
+    neighbors = {}
+    for bond in bonds:
+        a, b = bond.symbols
+        neighbors.setdefault(a, set()).add(b)
+        neighbors.setdefault(b, set()).add(a)
+    return neighbors
+
+def _listed(items):
+    return {item.symbols for item in items} | {item.symbols[::-1] for item in items}
+
+def zero_angles(bonds, angles):
+    """Zero-coefficient angles for every bonded path ``a-b-c`` that ``angles`` leaves out, by atom label."""
+    neighbors, listed = _neighbors(bonds), _listed(angles)
+    return [Angle(a, b, c, 0.0, 0.0) for b, ends in neighbors.items()
+            for a, c in itertools.combinations(sorted(ends), 2) if (a, b, c) not in listed]
+
 def zero_dihedrals(bonds, dihedrals):
     """
     Zero-coefficient dihedrals for every bonded path ``a-b-c-d`` that ``dihedrals`` leaves out.
@@ -92,12 +111,7 @@ def zero_dihedrals(bonds, dihedrals):
     Atoms are identified by label. The term count follows the existing
     dihedrals: five for multi/harmonic, four otherwise.
     """
-    neighbors = {}
-    for bond in bonds:
-        a, b = bond.symbols
-        neighbors.setdefault(a, set()).add(b)
-        neighbors.setdefault(b, set()).add(a)
-    listed = {item.symbols for item in dihedrals} | {item.symbols[::-1] for item in dihedrals}
+    neighbors, listed = _neighbors(bonds), _listed(dihedrals)
     terms = [0.0] * (5 if any(item.values[4] is not None for item in dihedrals) else 4)
     zeros = []
     for bond in bonds:

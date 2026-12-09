@@ -8,7 +8,7 @@ from .auxiliary import (mass2symbol, label_to_element, as_list,
                         find_smallest_missing, remove_inverted_tuples,
                         atoms_to_indexes, chunker, same_rev_check,
                         round_list_to_sum)
-from .map import (map_types, zero_dihedrals, find_missing_bonds, find_missing_angles,
+from .map import (map_types, zero_angles, zero_dihedrals, find_missing_bonds, find_missing_angles,
                   find_missing_dihedrals, find_missing_impropers,
                   generate_missing_interactions)
 from .graphs import (get_nth_neighbors, molecule_to_graph, find_atom_types,

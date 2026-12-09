@@ -165,12 +165,12 @@ class Specie(object):
             keep_ids = lammps_data is not None
         if lammps_data is not None:
             atoms, atom_types, bonds, angles, dihedrals, impropers = read_lammps_data_file(lammps_data)
-            zeros = pmap.zero_dihedrals(bonds, dihedrals)
-            if zeros:
-                logger.warning("%s: added %d dihedrals that the data file leaves out, with zero coefficients; "
-                               "write_lammps(zero_dihedrals=False) leaves out all-zero dihedrals.",
-                               lammps_data, len(zeros))
-                dihedrals = dihedrals + zeros
+            zero_angles, zero_dihedrals = pmap.zero_angles(bonds, angles), pmap.zero_dihedrals(bonds, dihedrals)
+            if zero_angles or zero_dihedrals:
+                logger.warning("%s: added %d angles and %d dihedrals that the data file leaves out, with zero "
+                               "coefficients; write_lammps(zero_interactions=False) leaves out all-zero "
+                               "interactions.", lammps_data, len(zero_angles), len(zero_dihedrals))
+                angles, dihedrals = angles + zero_angles, dihedrals + zero_dihedrals
         else:
             # read/update atoms atoms
             atoms, atom_types_tmp = self._read_atoms(atoms, charges,

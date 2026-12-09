@@ -18,7 +18,7 @@ from typing import List, Optional, Union, Tuple, Any
 
 from mdinterface.utils.auxiliary import find_smallest_missing, label_to_element
 from mdinterface.io.lammpswriter import DATAWriter, write_lammps_coefficients
-from mdinterface.io.typemap import KINDS, build_type_map
+from mdinterface.io.typemap import _TYPE_LISTS, KINDS, build_type_map
 from mdinterface.io.gromacswriter import write_gro, write_gromacs_itp, write_gromacs_top, _prepare_species
 from mdinterface.build.box import make_interface_slab, add_component
 from mdinterface.build.regions import FilledRegion
@@ -34,6 +34,13 @@ import numpy as np
 from mdinterface.utils import provenance
 from mdinterface.utils.logger import set_verbosity, log_banner, log_header, log_subheader
 
+
+
+def _zero_force(kind, values):
+    """Whether an interaction type contributes no energy: harmonic K, OPLS terms or CVFF K all zero."""
+    if kind == "dihedrals":
+        return all(value in (0, None) for value in values)
+    return values[0] == 0
 
 #%%
 
@@ -457,7 +464,7 @@ class SimCell:
         write_coeff: bool = True,
         metadata: Optional[str] = None,
         expected_charge: Optional[float] = None,
-        zero_dihedrals: bool = True,
+        zero_interactions: bool = True,
     ) -> None:
         """
         Write a LAMMPS data file (and optional force-field coefficients).
@@ -486,10 +493,12 @@ class SimCell:
             absolute tolerance of 1e-5. Omit for systems with no specified target.
             Nonfinite charges and incomplete coefficients are always rejected
             when writing force-field coefficients.
-        zero_dihedrals : bool
-            Write dihedrals whose coefficients are all zero. With False they
-            are left out and their types stay declared; this changes 1-4 pairs
-            only under ``special_bonds ... dihedral yes``.
+        zero_interactions : bool
+            Write angles, dihedrals and impropers whose force constants are
+            all zero. With False they are left out and their types stay
+            declared; this changes the physics only under ``special_bonds ...
+            angle yes`` or ``dihedral yes``. Bonds are always written, since
+            they set the ``special_bonds`` exclusions.
 
         """
         if self._universe is None:
@@ -532,10 +541,12 @@ class SimCell:
                 except Exception:
                     pass
 
-        if not zero_dihedrals and len(getattr(system.atoms, "dihedrals", [])):
-            zero = {str(t.id) for specie in self._all_species for t in specie._dtype
-                    if all(value in (0, None) for value in t.values)}
-            system.delete_dihedrals([d for d in system.atoms.dihedrals if str(d.type) in zero])
+        if not zero_interactions:
+            for kind in ("angles", "dihedrals", "impropers"):
+                zero = {str(t.id) for specie in self._all_species for t in getattr(specie, _TYPE_LISTS[kind])
+                        if _zero_force(kind, t.values)}
+                group = getattr(system.atoms, kind, [])
+                getattr(system, f"delete_{kind}")([item for item in group if str(item.type) in zero])
 
         bonded = write_coeff and atom_style != "atomic"
         type_map = build_type_map(self._all_species, system, kinds=KINDS if bonded else ("atoms",))

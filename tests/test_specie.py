@@ -401,11 +401,13 @@ def test_reparameterization_clears_source_ids_from_ligpargen_output():
     assert all(t.source_id is None for t in specie._stype + specie._btype + specie._old_bonds)
 
 
-def test_lammps_data_adds_missing_dihedrals_with_zero_coefficients(tmp_path):
+def test_lammps_data_adds_missing_angles_and_dihedrals_with_zero_coefficients(tmp_path):
     path = tmp_path / "missing.data"
-    path.write_text(KEEP_IDS.read_text().replace("2 dihedrals\n", "1 dihedrals\n").replace("2 1 5 2 3 6\n", ""))
+    text = KEEP_IDS.read_text().replace("2 dihedrals\n", "1 dihedrals\n").replace("2 1 5 2 3 6\n", "")
+    path.write_text(text.replace("8 angles\n", "7 angles\n").replace("8 3 12 11 13\n", ""))
     specie = Specie(lammps_data=path)
     specie.validate_force_field()
     assert len(specie.dihedrals[0]) == 2
-    filled = [t for t in specie._dtype if t.source_id is None]
-    assert [t.values for t in filled] == [[0.0, 0.0, 0.0, 0.0, None]]
+    assert len(specie.angles[0]) == 8
+    assert [t.values for t in specie._dtype if t.source_id is None] == [[0.0, 0.0, 0.0, 0.0, None]]
+    assert [list(t.values) for t in specie._atype if t.source_id is None] == [[0.0, 0.0]]
