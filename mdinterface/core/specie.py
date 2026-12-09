@@ -161,7 +161,6 @@ class Specie(object):
 
         # store int. variables
         self.cutoff = cutoff
-        self._old_extra_bonds = [*as_list(extra_bonds)] if extra_bonds is not None else []
         if smiles is not None:
             if atoms is not None or lammps_data is not None:
                 raise ValueError("smiles cannot be combined with atoms or lammps_data.")
@@ -211,6 +210,8 @@ class Specie(object):
         self.resname = name
         
         declared = atoms.info.get("mdinterface_types") if keep_ids else None
+        self._old_extra_bonds = [bond.copy() if keep_ids else bond.replace(source_id=None)
+                                 for bond in ([] if extra_bonds is None else as_list(extra_bonds))]
 
         # set up atoms and generate graph of specie
         self.set_atoms(atoms, cutoff, prune_z=prune_z)
@@ -387,6 +388,8 @@ class Specie(object):
     def _find_extra_bonds(self):
         found = {}
         for i, _, k in find_unique_paths_of_length(self.graph, 2):
+            if self.graph.has_edge(i, k):
+                continue
             labels = (self._sids[i], self._sids[k])
             symbols = tuple(label.split("_")[0] for label in labels)
             for key, pair in ((labels, [i, k]), (labels[::-1], [k, i]), (symbols, [i, k]), (symbols[::-1], [k, i])):
@@ -463,14 +466,17 @@ class Specie(object):
                 continue
             ids = getattr(self, f"_{kind}ids")
             items = getattr(self, f"_old_{name}")
-            setattr(self, f"_old_{name}", [item.replace(**changes) if ids[i] == index else item
+            changed = [i for i in range(len(items)) if ids[i] == index]
+            setattr(self, f"_old_{name}", [item.replace(**changes) if i in changed else item
                                             for i, item in enumerate(items)])
-            if kind == "b":
-                self._old_extra_bonds = [item.replace(**changes) if self._xmap[item.symbols] == index else item
+            extra = [item for item in self._old_extra_bonds if kind == "b" and self._xmap[item.symbols] == index]
+            if extra:
+                self._old_extra_bonds = [item.replace(**changes) if item in extra else item
                                          for item in self._old_extra_bonds]
             self._swap_kept_type(old, new)
             self._update_topology_mappings()
-            return getattr(self, f"_{kind}type")[index]
+            position = getattr(self, f"_{kind}ids")[changed[0]] if changed else self._xmap[extra[0].symbols]
+            return getattr(self, f"_{kind}type")[position]
         raise ValueError(f"{old!r} is not one of the types of {self.resname}.")
 
     def _swap_kept_type(self, old, new):

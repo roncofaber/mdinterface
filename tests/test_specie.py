@@ -510,3 +510,19 @@ def test_perchlorate_oxygen_pairs_are_extra_bonds_outside_the_graph():
 def test_extra_bonds_need_a_common_neighbor():
     water = Specie("H2O", bonds=Bond("O", "H", kr=450, r0=0.9572), extra_bonds=Bond("H", "O", kr=1, r0=2))
     assert water.bonds[1] == [0, 0]
+
+
+def test_update_type_returns_the_type_it_merged_into():
+    water = Specie("H2O", atom_types=[Atom("O", "O_w"), Atom("H", "H_a"), Atom("H", "H_b")],
+                   bonds=[Bond("O_w", "H_a", kr=1, r0=1), Bond("O_w", "H_b", kr=2, r0=1)])
+    new = water.update_type(water._btype[1], kr=1)
+    assert water._btype == [new] and water.bonds[1] == [0, 0]
+
+
+def test_extra_bonds_are_copied_cleared_and_skip_real_bonds():
+    extra = Bond("C", "C", kr=5, r0=2, source_id=4)
+    ring = Specie(ase.Atoms("C3", positions=[[0, 0, 0], [1.5, 0, 0], [0.75, 1.3, 0]]),
+                  bonds=Bond("C", "C", kr=300, r0=1.5), extra_bonds=extra, name="AAA")
+    Specie("H2O", extra_bonds=extra, name="BBB")
+    assert ring.bonds[1] == [0, 0, 0]
+    assert all(t.source_id is None and t.resname == "AAA" for t in ring._btype)
