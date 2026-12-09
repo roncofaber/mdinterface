@@ -161,3 +161,30 @@ def test_torsion_export_matches_coefficients_and_metadata(tmp_path):
     for kind in ('dihedral', 'improper'):
         assert f'{1:12d}  {kind}s' in header
         assert f'{1:12d}  {kind} types' in header
+
+
+def test_metadata_records_type_sources(tmp_path):
+    from pathlib import Path
+    from mdinterface import Specie
+
+    specie = Specie(lammps_data=Path(__file__).parent / "data" / "lammps" / "keep_ids.data", name="KEPT")
+    specie.atoms.set_cell([30, 30, 30])
+    specie.atoms.pbc = True
+    box = SimCell(xysize=[30, 30], verbose=False)
+    box.add_prebuilt(specie)
+    box.build(padding=0)
+    box.write_lammps(str(tmp_path / "kept.lammps"), metadata=str(tmp_path / "kept.json"))
+    result = json.loads((tmp_path / "kept.json").read_text())
+    assert result["schema_version"] == 1
+    assert result["type_ids"]["atoms"][10] == {"id": 11, "source_id": 11, "species": ["KEPT"], "used": True}
+    assert result["type_ids"]["bonds"][3] == {"id": 4, "source_id": 4, "species": ["KEPT"], "used": False}
+
+    water = Water()
+    water.atoms.set_cell([30, 30, 5])
+    water.atoms.pbc = True
+    box = SimCell(xysize=[30, 30], verbose=False)
+    box.add_prebuilt(water)
+    box.build(padding=0)
+    box.write_lammps(str(tmp_path / "water.lammps"), metadata=str(tmp_path / "water.json"))
+    result = json.loads((tmp_path / "water.json").read_text())
+    assert all(entry["source_id"] is None for entries in result["type_ids"].values() for entry in entries)

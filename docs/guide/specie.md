@@ -106,7 +106,9 @@ system = Specie(lammps_data="system.data")
 
 The reader accepts `full` and `atomic` atom styles, `lj/cut` or `lj/charmm` pair coefficients, harmonic bonds and angles, OPLS or `multi/harmonic` dihedrals and CVFF impropers, as written by LAMMPS `write_data` or by mdinterface; other styles raise `ValueError`. `lj/charmm` rows load when their 1-4 parameters equal eps and sigma. A `Specie` stores per-type LJ parameters only, so set the mixing rule and 1-4 scaling in the LAMMPS input.
 
-Each atom type in the file stays a separate type in file order, even when two types share element and parameters, such as two electrodes. Pass `keep_ids=False` to merge identical types. `SimCell.write_lammps()` renumbers types (see [Output](simcell.md#output)), so read type IDs for LAMMPS groups from its `metadata` file.
+`keep_ids=True`, the default for data files, keeps the file's atom, bond, angle, dihedral and improper type IDs, including types that no atom uses. `SimCell.write_lammps()` writes them unchanged, so an input script that selects `group ... type 10` or `fix shake ... a 16` still applies to the same atoms and angles (see [Output](simcell.md#output)). Types that share element and parameters, such as two electrodes, stay separate. Kept types are identified by their ID and coefficients, so one file type may cover several element patterns, as wildcard torsions do.
+
+Pass `keep_ids=False` to merge identical types and let `write_lammps()` number them. `parameterize()`, `refine_large_topology()` and `Polymer.refine_junctions()` replace the force field, so they drop kept IDs with a warning.
 
 ## Generating OPLS-AA parameters with LigParGen
 

@@ -8,7 +8,11 @@ All notable changes to mdinterface are documented here.
 - `Specie(lammps_data=...)` and `read_lammps_data_file()` read `lj/charmm` Pair Coeffs and PairIJ Coeffs, such as LAMMPS `write_data` output for `lj/charmm/coul/long`, when the 1-4 parameters equal eps and sigma, and raise `ValueError` when they differ.
 
 ### Changed
-- `Specie(lammps_data=...)` keeps each atom type of the file as a separate type in file order, so types with identical element and LJ parameters, such as two electrodes, no longer merge; pass `keep_ids=False` to merge them.
+- `Specie(lammps_data=...)` keeps the file's atom, bond, angle, dihedral and improper type IDs by default, including unused types, and `SimCell.write_lammps()` writes them unchanged, so input scripts that select types by number keep working; pass `keep_ids=False` to merge identical types and renumber.
+- `SimCell.write_lammps()` raises `ValueError` when kept type IDs of different species conflict or leave gaps.
+- `write_lammps()` metadata adds a `type_ids` key with each output type's source ID, species and use; `schema_version` stays 1.
+- `write_lammps_coefficients()` takes a `TypeMap` from `mdinterface.io.typemap.build_type_map()` instead of sorted type lists, and `SimCell.get_sorted_attribute()` is removed.
+- `Polymer` accepts and forwards `keep_ids`.
 - The LigParGen error for a missing `BOSSdir` names a leftover pre-2.0 `BOSS_CONTAINER` config key, which is no longer read.
 
 ### Fixed

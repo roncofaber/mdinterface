@@ -371,3 +371,13 @@ def test_relax_structure_uses_a_copy_and_any_ase_calculator():
 def test_lammps_data_keeps_impropers_whose_center_is_not_the_lowest_atom():
     specie = Specie(lammps_data=Path(__file__).parent / "data" / "lammps" / "improper_center_last.data")
     assert specie.impropers == [[[3, 0, 1, 2]], [0]]
+
+
+def test_reparameterization_drops_kept_ids(caplog):
+    specie = Specie(lammps_data=KEEP_IDS)
+    staged, attributes = specie._parameterization_copy()
+    with caplog.at_level(logging.WARNING, logger="mdinterface"):
+        specie._apply_parameterization(staged, attributes)
+    assert specie._kept_types == {}
+    assert all(t.source_id is None for t in specie._stype + specie._btype)
+    assert "type IDs kept" in caplog.text

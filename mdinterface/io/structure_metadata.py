@@ -4,7 +4,7 @@ import hashlib
 from pathlib import Path
 
 
-def lammps_metadata(filename, system, atom_style, version):
+def lammps_metadata(filename, system, atom_style, version, type_map=None):
     path = Path(filename)
     names = {"Atoms", "Masses", "Velocities", "Bonds", "Angles", "Dihedrals", "Impropers",
              "Pair Coeffs", "Bond Coeffs", "Angle Coeffs", "Dihedral Coeffs", "Improper Coeffs"}
@@ -49,6 +49,9 @@ def lammps_metadata(filename, system, atom_style, version):
                   source_labels=sorted({atom["source_type_label"] for atom in atoms if atom["type_id"] == type_id}),
                   elements=sorted({atom["element"] for atom in atoms if atom["type_id"] == type_id}))
              for type_id in sorted(masses)]
+    type_ids = {kind: [dict(id=out_id, source_id=output.source_id, species=list(output.species), used=output.used)
+                       for out_id, output in sorted(entries.items())]
+                for kind, entries in (type_map.types.items() if type_map is not None else ())}
     return dict(schema="mdinterface.structure", schema_version=1,
                 generator=dict(package="mdinterface", version=version),
                 data_file=dict(name=path.name, sha256=hashlib.sha256(path.read_bytes()).hexdigest(), atom_style=atom_style),
@@ -57,4 +60,5 @@ def lammps_metadata(filename, system, atom_style, version):
                 atoms=atoms, atom_types=types, groups=groups,
                 molecules=[dict(id=key, atom_ids=value) for key, value in sorted(molecules.items())],
                 topology=topology, coefficients=coefficients, parameter_provenance=None,
-                simulation_choices=dict(pair_style=None, mixing=None, constraints=None, ensemble=None))
+                simulation_choices=dict(pair_style=None, mixing=None, constraints=None, ensemble=None),
+                type_ids=type_ids)

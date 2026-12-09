@@ -559,7 +559,7 @@ class SimCell:
         if metadata is not None:
             from mdinterface.io.structure_metadata import lammps_metadata
 
-            description = lammps_metadata(filename, system, atom_style, _get_mdi_version())
+            description = lammps_metadata(filename, system, atom_style, _get_mdi_version(), type_map)
             Path(metadata).write_text(json.dumps(description, indent=2, allow_nan=False) + "\n")
 
         try:
