@@ -491,7 +491,9 @@ def test_set_label_renames_one_label_everywhere():
     with pytest.raises(ValueError, match="no atom label"):
         specie.set_label("X", "Y")
     with pytest.raises(ValueError, match="collide"):
-        specie.set_label({"O_CH": "H_C"})
+        specie.set_label({"C_CHHH": "C_CHHO_renamed"})
+    with pytest.raises(ValueError, match="prefix"):
+        specie.set_label("O_CH", "OH")
 
 
 def test_perchlorate_oxygen_pairs_are_extra_bonds_outside_the_graph():

@@ -493,12 +493,18 @@ class Specie(object):
         Raises
         ------
         ValueError
-            If a label is unknown or two labels would collide.
+            If a label is unknown, two labels would collide, or a new label
+            changes the element prefix before ``_``.
         """
         mapping = dict(old) if isinstance(old, dict) else {old: new}
         unknown = sorted(set(mapping) - set(self._smap))
         if unknown:
             raise ValueError(f"{self.resname} has no atom label {', '.join(map(str, unknown))}.")
+        prefix = sorted(old for old, new in mapping.items() if str(new).split("_")[0] != old.split("_")[0])
+        if prefix:
+            raise ValueError(f"New labels must keep the element prefix before '_' of {', '.join(prefix)}: "
+                             "interactions declared by element match through it.")
+
         def rename(label):
             return mapping.get(label, label)
 
