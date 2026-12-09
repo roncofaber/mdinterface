@@ -170,7 +170,7 @@ class SimCell:
         key = slab_sp._definition_key()
         slab_idx = sum(1 for lay in self._layers if isinstance(lay, SlabCompartment))
         suffix = f"_s{slab_idx}"
-        slab_sp._stype = [atom.replace(label=atom.label + suffix) for atom in slab_sp._stype]
+        slab_sp.set_label({label: label + suffix for label in slab_sp._smap})
         self._register(slab_sp, keys=[key])
         self._layers.append(SlabCompartment(species=slab_sp, nlayers=nlayers, label="slab"))
         logger.info("  + slab     %s,  %d layer(s)",
@@ -202,7 +202,7 @@ class SimCell:
         key = slab_sp._definition_key()
         slab_idx = sum(1 for lay in self._layers if isinstance(lay, SlabCompartment))
         suffix = f"_s{slab_idx}"
-        slab_sp._stype = [atom.replace(label=atom.label + suffix) for atom in slab_sp._stype]
+        slab_sp.set_label({label: label + suffix for label in slab_sp._smap})
         self._register(slab_sp, keys=[key])
         self._layers.append(SlabCompartment(species=slab_sp, nlayers=nlayers, label="prebuilt"))
         logger.info("  + prebuilt %s,  %d layer(s)",

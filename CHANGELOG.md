@@ -16,6 +16,7 @@ All notable changes to mdinterface are documented here.
 
 ### Changed
 - Breaking: topology types are immutable values; `update()`, `set_label()`, `set_id()`, `set_resname()` and `set_formula()` are removed, and types with different kept type IDs, atom masses or classes no longer compare equal.
+- Bonded-type comments and metadata annotations of slab and prebuilt layers carry the layer's `_s{i}` suffix, so two layers of one species can be told apart.
 - `SimCell.build(stack_axis="x")` and `stack_axis="y"` rotate the system instead of mirroring it, so chiral molecules keep their handedness; the former stacking coordinate now runs in reverse (`xsize - x` or `ysize - y`).
 - `Specie(lammps_data=...)` keeps the file's atom, bond, angle, dihedral and improper type IDs by default, including unused types, and `SimCell.write_lammps()` writes them unchanged, so input scripts that select types by number keep working; pass `keep_ids=False` to merge identical types and renumber.
 - `SimCell.write_lammps()` keeps the molecule IDs of species read with `keep_ids=True` and numbers other molecules, tiled copies and colliding IDs after the highest kept ID; systems without kept species are numbered as before.

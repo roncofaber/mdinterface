@@ -33,7 +33,7 @@ gold = Metal111("Au")
 simbox.add_slab(gold, nlayers=4)
 ```
 
-When multiple slabs are present, each gets distinct atom-type labels (`_s0`, `_s1`, …) so their force-field parameters remain independent.
+When multiple slabs are present, each gets distinct atom-type labels (`_s0`, `_s1`, …) so their force-field parameters remain independent; its bonded types carry the same suffix in their comments and metadata annotations.
 
 ### `add_prebuilt(species, nlayers)`
 

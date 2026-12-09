@@ -111,7 +111,7 @@ water.set_label("O_HH", "O_W")              # or set_label({"O_HH": "O_W", "H_O"
 
 New labels keep the element prefix before `_`, through which interactions declared by element, such as `Bond("O", "H")`, find their atoms.
 
-Two types are equal when their class, kept type ID, elements and coefficients match, plus the mass for atom types; labels are not compared.
+Two types are equal when their class, kept type ID, elements and coefficients match, plus the mass for atom types; labels are not compared. Impropers compare only their first atom's element, so impropers with the same coefficients share a type.
 
 ## Reading a LAMMPS data file
 

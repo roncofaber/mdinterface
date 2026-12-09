@@ -545,3 +545,16 @@ def test_slab_with_zero_layers_is_skipped():
     cell.add_slab(Metal111("Au"), nlayers=1)
     cell.build()
     assert len(cell.universe.atoms) > 0
+
+
+def test_two_prebuilt_layers_of_one_species_get_distinct_bonded_labels(tmp_path):
+    from pathlib import Path
+    specie = Specie(lammps_data=Path(__file__).parent / "data" / "lammps" / "keep_ids.data", pbc=True, keep_ids=False)
+    cell = SimCell([30, 30], verbose=False)
+    cell.add_prebuilt(specie)
+    cell.add_prebuilt(specie)
+    cell.build(padding=0)
+    cell.write_lammps(str(tmp_path / "two.data"))
+    coeffs = (tmp_path / "two.data").read_text().split("Bond Coeffs")[1].split("\n\n")[1].splitlines()
+    labels = [line.split("#")[1].split("|")[0].strip() for line in coeffs]
+    assert len(set(labels)) == len(labels) == 10
