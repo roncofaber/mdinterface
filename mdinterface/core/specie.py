@@ -826,12 +826,20 @@ class Specie(object):
             
         interaction_list = []
         interaction_type = []
-        
+        # impropers match on their atom set and keep the stored atom order,
+        # since the central atom's position depends on the force field
+        by_set = {frozenset(key): key for key in tag_map} if impropers else {}
+        position = {label: idx for idx, label in enumerate(self._sids)} if impropers else {}
+
         for indices in paths:
             atoms = [self._sids[idx] for idx in indices]
             symbols = [atom.split("_")[0] for atom in atoms]
-            
-            if tuple(atoms) in tag_map:
+
+            if frozenset(atoms) in by_set:
+                key = by_set[frozenset(atoms)]
+                interaction_list.append([position[label] for label in key])
+                interaction_type.append(tag_map[key])
+            elif tuple(atoms) in tag_map:
                 interaction_list.append(indices)
                 interaction_type.append(tag_map[tuple(atoms)])
             elif tuple(atoms[::-1]) in tag_map:

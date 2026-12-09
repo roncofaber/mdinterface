@@ -366,3 +366,8 @@ def test_relax_structure_uses_a_copy_and_any_ase_calculator():
     with pytest.warns(UserWarning, match="did not converge"):
         specie.relax_structure(calc=EMT(), steps=1)
     assert not np.allclose(specie.atoms.positions, start)
+
+
+def test_lammps_data_keeps_impropers_whose_center_is_not_the_lowest_atom():
+    specie = Specie(lammps_data=Path(__file__).parent / "data" / "lammps" / "improper_center_last.data")
+    assert specie.impropers == [[[3, 0, 1, 2]], [0]]

@@ -1,0 +1,59 @@
+LAMMPS data file
+
+4 atoms
+2 atom types
+3 bonds
+1 bond types
+3 angles
+1 angle types
+1 impropers
+1 improper types
+
+0 20 xlo xhi
+0 20 ylo yhi
+0 20 zlo zhi
+
+Masses
+
+1 12.011
+2 1.008
+
+Pair Coeffs
+
+1 0.07 3.55
+2 0.03 2.42
+
+Bond Coeffs
+
+1 340.0 1.09
+
+Angle Coeffs
+
+1 35.0 109.5
+
+Improper Coeffs
+
+1 2.5 -1 2
+
+Atoms # full
+
+1 1 2 0.0 1.0 0.0 0.0
+2 1 2 0.0 0.0 1.0 0.0
+3 1 2 0.0 0.0 0.0 1.0
+4 1 1 0.0 0.0 0.0 0.0
+
+Bonds
+
+1 1 4 1
+2 1 4 2
+3 1 4 3
+
+Angles
+
+1 1 1 4 2
+2 1 1 4 3
+3 1 2 4 3
+
+Impropers
+
+1 1 4 1 2 3
