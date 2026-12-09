@@ -107,9 +107,11 @@ class Specie(object):
     calc : ase.Calculator, optional
         ASE calculator to attach to the ``ase.Atoms`` object.
     keep_ids : bool, optional
-        Keep one atom type per input type, in input order, instead of merging
-        types with identical element and LJ parameters. Defaults to ``True``
-        for ``lammps_data`` and ``False`` otherwise.
+        Keep the data file's atom, bond, angle, dihedral and improper type IDs,
+        including types no atom uses, so :meth:`SimCell.write_lammps` writes
+        them unchanged. ``False`` merges types with identical elements and
+        parameters. Defaults to ``True`` for ``lammps_data`` and ``False``
+        otherwise. Re-parameterization drops kept IDs.
     smiles : str, optional
         Explicit SMILES input, including formal charges and stereochemistry.
         Cannot be combined with ``atoms`` or ``lammps_data``. Hydrogens and
@@ -186,8 +188,11 @@ class Specie(object):
             name = atoms.get_chemical_formula()
         self.resname = name
         
+        declared = atoms.info.get("mdinterface_types") if keep_ids else None
+
         # set up atoms and generate graph of specie
         self.set_atoms(atoms, cutoff, prune_z=prune_z)
+        self.atoms.info.pop("mdinterface_types", None)
         
         # read atom_types from LJ
         if atom_types is None:
@@ -195,7 +200,7 @@ class Specie(object):
             
         # set up internal topology attributes
         self._setup_topology(atom_types, bonds, angles, dihedrals, impropers,
-                             keep_ids=keep_ids)
+                             keep_ids=keep_ids, declared=declared)
         
         if fix_missing:
             self._fix_missing_interactions()
@@ -449,18 +454,24 @@ class Specie(object):
         return atoms, stype
     
     def _setup_topology(self, atoms, bonds, angles, dihedrals, impropers,
-                        keep_ids=False):
+                        keep_ids=False, declared=None):
         """
-        Setup topology from scratch - this is run in the beginning
+        Set up the topology from per-atom types and per-interaction items.
+
+        With ``keep_ids``, items keep their ``source_id`` and ``declared`` (one
+        type per file type ID and kind) becomes ``_kept_types``; otherwise
+        source IDs are cleared and identical types merge.
         """
-        
-        atoms, bonds, angles, dihedrals, impropers = (
-            copy.deepcopy(as_list(items)) for items in (atoms, bonds, angles, dihedrals, impropers))
+        atoms, bonds, angles, dihedrals, impropers, declared = copy.deepcopy(
+            ([*as_list(atoms)], [*as_list(bonds)], [*as_list(angles)], [*as_list(dihedrals)],
+             [*as_list(impropers)], declared or {}))
         if not keep_ids:
+            declared = {}
             for item in [*atoms, *bonds, *angles, *dihedrals, *impropers]:
                 item.source_id = None
+        self._kept_types = declared
 
-        self._stype, index = pmap.map_types(atoms)
+        self._stype, index = pmap.map_types(atoms, declared.get("atoms"))
         self._smap = {atom.label: idx for atom, idx in zip(atoms, index)}
         self._sids = np.array([atom.label for atom in atoms])
 
@@ -478,9 +489,9 @@ class Specie(object):
         """
         Update topology mappings.
         """
-        for kind, items in zip("badi", (self._old_bonds, self._old_angles,
-                                        self._old_dihedrals, self._old_impropers)):
-            types, index = pmap.map_types(items)
+        for kind, name in zip("badi", ("bonds", "angles", "dihedrals", "impropers")):
+            items = getattr(self, f"_old_{name}")
+            types, index = pmap.map_types(items, self._kept_types.get(name))
             setattr(self, f"_{kind}type", types)
             setattr(self, f"_{kind}map", {item.symbols: idx for item, idx in zip(items, index)})
             setattr(self, f"_{kind}ids", np.array(index))
@@ -1049,6 +1060,13 @@ class Specie(object):
             if name in staged.atoms.arrays:
                 self.atoms.set_array(name, staged.atoms.arrays[name].copy())
         self.__dict__.update({key: getattr(staged, key) for key in attributes})
+        if self._kept_types:
+            logger.warning("%s: re-parameterization replaced its types, so the LAMMPS type IDs kept from "
+                           "the data file are dropped.", self.resname)
+            self._kept_types = {}
+            for item in [*self._stype, *self._btype, *self._atype, *self._dtype, *self._itype,
+                         *self._old_bonds, *self._old_angles, *self._old_dihedrals, *self._old_impropers]:
+                item.source_id = None
 
     def parameterize(self, snippet_radius=12, charge_correction="none",
                      cap_element="H", segment_size=200):

@@ -18,6 +18,7 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 import ase
+from ase.data import chemical_symbols
 import ase.visualize
 import ase.io.lammpsdata
 import ase.io.lammpsrun
@@ -76,9 +77,17 @@ def _section_name(key):
     return key.replace("pairij", "PairIJ").replace("_coeff", " coeffs").replace("_", " ")
 
 
+_HEADER_TYPES = {"atom types": "atoms", "bond types": "bonds", "angle types": "angles",
+                 "dihedral types": "dihedrals", "improper types": "impropers"}
+
+
 def _read_sections(filename):
-    """Return {section key: (style comment or None, rows)} for a LAMMPS data file."""
+    """
+    Return ``(sections, type_counts)`` for a LAMMPS data file: ``{section key: (style
+    comment or None, rows)}`` and the header's ``{kind: number of declared types}``.
+    """
     sections = {}
+    type_counts = {}
     seen = set()
     rows = None
     with open(filename, "r") as file:
@@ -103,7 +112,11 @@ def _read_sections(filename):
                 rows = sections[key][1]
             elif rows is not None:
                 rows.append(body.split())
-    return sections
+            else:
+                count, _, name = body.partition(" ")
+                if name.strip() in _HEADER_TYPES and count.isdigit():
+                    type_counts[_HEADER_TYPES[name.strip()]] = int(count)
+    return sections, type_counts
 
 
 def _check_style(key, style):
@@ -242,6 +255,40 @@ def _lookup(table, type_id, key):
     return table[type_id]
 
 
+_BONDED = {"bonds": (Bond, "bond_coeff", 2), "angles": (Angle, "angle_coeff", 3),
+           "dihedrals": (Dihedral, "dihedral_coeff", 4), "impropers": (Improper, "improper_coeff", 4)}
+
+
+def _bonded(kind, coeffs, type_id, atom_labels):
+    cls, key, _ = _BONDED[kind]
+    values = _lookup(coeffs[key], type_id, key)
+    if kind == "impropers":
+        K, d, n = values or (None, 1, 0)
+        return Improper(*atom_labels, K=K, d=d, n=n, source_id=type_id)
+    return cls(*atom_labels, *(values or ()), source_id=type_id)
+
+
+def _declared_types(type_counts, masses, pair_coeff, coeffs, atoms, interactions):
+    """One type object per declared type ID and kind, including IDs that no row uses."""
+    declared = {"atoms": {}}
+    for atom in atoms:
+        declared["atoms"].setdefault(atom.source_id, atom)
+    for type_id in range(1, type_counts.get("atoms", 0) + 1):
+        if type_id not in declared["atoms"] and type_id in masses:
+            symbol = mass2symbol(masses[type_id], chemical_symbols[1:])
+            eps, sig = _lookup(pair_coeff, type_id, "pair_coeff") or (None, None)
+            declared["atoms"][type_id] = Atom(symbol, f"{symbol}_type{type_id}", eps, sig,
+                                              mass=masses[type_id], source_id=type_id)
+    for kind, items in interactions.items():
+        declared[kind] = {}
+        for item in items:
+            declared[kind].setdefault(item.source_id, item)
+        for type_id in range(1, type_counts.get(kind, 0) + 1):
+            if type_id not in declared[kind]:
+                declared[kind][type_id] = _bonded(kind, coeffs, type_id, ["X"] * _BONDED[kind][2])
+    return {kind: dict(sorted(table.items())) for kind, table in declared.items()}
+
+
 def read_lammps_data_file(filename, pbc=False, ato_start_idx=0, is_snippet=False):
     """
     Read a LAMMPS data file into ASE atoms and mdinterface topology objects.
@@ -253,7 +300,9 @@ def read_lammps_data_file(filename, pbc=False, ato_start_idx=0, is_snippet=False
     style comments and the number of values per row are validated, velocities
     and type-label sections are ignored, and atoms may appear in any ID order.
     ``PairIJ Coeffs`` are accepted when cross terms follow geometric or arithmetic mixing.
-    Atom types are numbered densely in file order, without merging.
+    Every atom and interaction records its file type as ``source_id``, and
+    ``system.info["mdinterface_types"]`` holds one type object per declared type
+    and kind, including types that no row uses.
     Missing coefficient sections leave the corresponding parameters unset and
     log a warning.
 
@@ -281,7 +330,7 @@ def read_lammps_data_file(filename, pbc=False, ato_start_idx=0, is_snippet=False
         are missing for individual types.
     """
     logger.debug("Reading LAMMPS data file: %s", filename)
-    sections = _read_sections(filename)
+    sections, type_counts = _read_sections(filename)
     for key in _STYLES:
         if key in sections:
             _check_style(key, sections[key][0])
@@ -326,7 +375,7 @@ def read_lammps_data_file(filename, pbc=False, ato_start_idx=0, is_snippet=False
         index = str(ato_start_idx + int(atom_id) - 1).zfill(3)
         atom_name = f"{symbol}_{index}sn" if is_snippet else f"{symbol}_{index}"
         eps, sig = _lookup(pair_coeff, atom_type, "pair_coeff") or (None, None)
-        atoms.append(Atom(symbol, atom_name, eps, sig, source_id=atom_type))
+        atoms.append(Atom(symbol, atom_name, eps, sig, mass=masses[atom_type], source_id=atom_type))
 
     position = {int(atom_id): index for index, atom_id in enumerate(system.arrays["id"])}
 
@@ -339,16 +388,13 @@ def read_lammps_data_file(filename, pbc=False, ato_start_idx=0, is_snippet=False
     def rows(section):
         return sections[section][1] if section in sections else []
 
-    bonds = [Bond(*labels(row, 2, "bonds"), *(_lookup(coeffs["bond_coeff"], int(row[1]), "bond_coeff") or (None, None)))
-             for row in rows("bonds")]
-    angles = [Angle(*labels(row, 3, "angles"), *(_lookup(coeffs["angle_coeff"], int(row[1]), "angle_coeff") or (None, None)))
-              for row in rows("angles")]
-    dihedrals = [Dihedral(*labels(row, 4, "dihedrals"), *(_lookup(coeffs["dihedral_coeff"], int(row[1]), "dihedral_coeff") or ()))
-                 for row in rows("dihedrals")]
-    impropers = []
-    for row in rows("impropers"):
-        K, d, n = _lookup(coeffs["improper_coeff"], int(row[1]), "improper_coeff") or (None, 1, 0)
-        impropers.append(Improper(*labels(row, 4, "impropers"), K=K, d=d, n=n))
+    bonds = [_bonded("bonds", coeffs, int(row[1]), labels(row, 2, "bonds")) for row in rows("bonds")]
+    angles = [_bonded("angles", coeffs, int(row[1]), labels(row, 3, "angles")) for row in rows("angles")]
+    dihedrals = [_bonded("dihedrals", coeffs, int(row[1]), labels(row, 4, "dihedrals")) for row in rows("dihedrals")]
+    impropers = [_bonded("impropers", coeffs, int(row[1]), labels(row, 4, "impropers")) for row in rows("impropers")]
+    system.info["mdinterface_types"] = _declared_types(
+        type_counts, masses, pair_coeff, coeffs, atoms, dict(bonds=bonds, angles=angles,
+                                                             dihedrals=dihedrals, impropers=impropers))
 
     system.new_array("stype", np.array(atoms))
     label_index = {atom.label: index for index, atom in enumerate(atoms)}

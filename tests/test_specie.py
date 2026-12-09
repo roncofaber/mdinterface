@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for mdinterface.core.specie.Specie."""
 
+from pathlib import Path
 import logging
 
 import numpy as np
@@ -9,6 +10,7 @@ import ase
 
 from mdinterface.core.specie import Specie
 from mdinterface.core.topology import Bond, Angle
+from mdinterface.io.read import read_lammps_data_file
 
 
 @pytest.fixture
@@ -239,41 +241,34 @@ def test_lammps_data_reads_charmm_pair_coeffs_with_matching_1_4_terms(tmp_path):
         Specie(lammps_data=path)
 
 
-def test_lammps_data_keeps_identical_atom_types_in_file_order(tmp_path):
-    path = tmp_path / "electrodes.data"
-    path.write_text("""LAMMPS data file
+KEEP_IDS = Path(__file__).parent / "data" / "lammps" / "keep_ids.data"
 
-4 atoms
-4 atom types
 
-0 20 xlo xhi
-0 20 ylo yhi
-0 20 zlo zhi
+def test_lammps_data_keeps_every_declared_type():
+    specie = Specie(lammps_data=KEEP_IDS)
+    assert sorted(specie._kept_types["atoms"]) == list(range(1, 12))
+    assert [t.source_id for t in specie._stype] == list(range(1, 12))
+    assert sorted(specie._kept_types["bonds"]) == list(range(1, 8))
+    assert sorted(specie._kept_types["angles"]) == list(range(1, 5))
+    assert len(specie._dtype) == 1 and len(specie._itype) == 1
 
-Masses
 
-1 12.011
-2 195.084
-3 15.999
-4 195.084
+def test_keep_ids_false_merges_identical_types():
+    specie = Specie(lammps_data=KEEP_IDS, keep_ids=False)
+    assert len(specie._stype) == 10 and specie._kept_types == {}
+    assert all(t.source_id is None for t in specie._stype + specie._btype)
 
-Pair Coeffs
 
-1 0.07 3.55
-2 7.8 2.53461
-3 0.102 3.188
-4 7.8 2.53461
+def test_atom_types_from_reader_merge_without_keep_ids():
+    system, atoms, bonds, angles, dihedrals, impropers = read_lammps_data_file(KEEP_IDS)
+    specie = Specie(system, atom_types=atoms, bonds=bonds, angles=angles, dihedrals=dihedrals, impropers=impropers)
+    assert len(specie._stype) == 10
 
-Atoms # full
 
-1 1 4 0.0 1.0 1.0 1.0
-2 1 2 0.0 5.0 1.0 1.0
-3 1 1 0.0 9.0 1.0 1.0
-4 1 4 0.0 13.0 1.0 1.0
-""")
-    kept = Specie(lammps_data=path)._stype
-    assert [atom.label for atom in kept] == ["C_002", "Pt_001", "Pt_000"]
-    assert len(Specie(lammps_data=path, keep_ids=False)._stype) == 2
+def test_kept_type_edits_reach_the_table():
+    specie = Specie(lammps_data=KEEP_IDS)
+    specie._stype[0].update(eps=0.5)
+    assert specie._kept_types["atoms"][1].eps == 0.5
 
 
 def test_lammps_data_without_pair_coeffs_loads_unset(tmp_path, caplog, monkeypatch):

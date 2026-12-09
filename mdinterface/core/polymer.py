@@ -60,7 +60,7 @@ class Polymer(Specie):
     -----
     Parameters not listed above (``charges``, ``atom_types``, ``lj``,
     ``cutoff``, ``name``, ``lammps_data``, ``fix_missing``, ``chg_scaling``,
-    ``pbc``, ``ligpargen``, ``tot_charge``) are forwarded to
+    ``pbc``, ``ligpargen``, ``tot_charge``, ``keep_ids``) are forwarded to
     :class:`~mdinterface.core.specie.Specie`.
 
     Examples
@@ -76,7 +76,8 @@ class Polymer(Specie):
                  angles=None, dihedrals=None, impropers=None, lj=None, cutoff=1.0,
                  name=None, lammps_data=None, fix_missing=False, chg_scaling=1.0,
                  pbc=False, ligpargen=False, tot_charge=None, nrep=None,
-                 sequence=None, refine_polymer=False, charge_correction="none", cap_element="H"):
+                 sequence=None, refine_polymer=False, charge_correction="none", cap_element="H",
+                 keep_ids=None):
 
         # initialize polymer stuff
         self._sequence = sequence
@@ -98,7 +99,7 @@ class Polymer(Specie):
                          impropers=impropers, lj=lj, cutoff=cutoff, name=name,
                          lammps_data=lammps_data, fix_missing=fix_missing,
                          chg_scaling=chg_scaling, pbc=pbc, ligpargen=ligpargen,
-                         tot_charge=tot_charge)
+                         tot_charge=tot_charge, keep_ids=keep_ids)
         
         if refine_polymer:
             self.refine_junctions(charge_correction=charge_correction, cap_element=cap_element)
