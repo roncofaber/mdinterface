@@ -399,3 +399,13 @@ def test_reparameterization_clears_source_ids_from_ligpargen_output():
     staged._stype[0].source_id = 2
     specie._apply_parameterization(staged, attributes)
     assert all(t.source_id is None for t in specie._stype + specie._btype + specie._old_bonds)
+
+
+def test_lammps_data_adds_missing_dihedrals_with_zero_coefficients(tmp_path):
+    path = tmp_path / "missing.data"
+    path.write_text(KEEP_IDS.read_text().replace("2 dihedrals\n", "1 dihedrals\n").replace("2 1 5 2 3 6\n", ""))
+    specie = Specie(lammps_data=path)
+    specie.validate_force_field()
+    assert len(specie.dihedrals[0]) == 2
+    filled = [t for t in specie._dtype if t.source_id is None]
+    assert [t.values for t in filled] == [[0.0, 0.0, 0.0, 0.0, None]]

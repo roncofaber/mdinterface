@@ -108,6 +108,8 @@ The reader accepts `full` and `atomic` atom styles, `lj/cut` or `lj/charmm` pair
 
 `keep_ids=True`, the default for data files, keeps the file's atom, bond, angle, dihedral and improper type IDs, including types that no atom uses. `SimCell.write_lammps()` writes them unchanged, so an input script that selects `group ... type 10` or `fix shake ... a 16` still applies to the same atoms and angles (see [Output](simcell.md#output)). Types that share element and parameters, such as two electrodes, stay separate. Kept types are identified by their ID and coefficients, so one file type may cover several element patterns, as wildcard torsions do.
 
+Data files written by mdinterface 1.x leave out dihedrals whose coefficients were all zero. The reader adds every bonded four-atom path that has no dihedral row as a zero-coefficient dihedral, with a warning, and these get new types after the kept IDs. `write_lammps(zero_dihedrals=False)` leaves all-zero dihedrals out; this changes the physics only under `special_bonds ... dihedral yes`.
+
 Pass `keep_ids=False` to merge identical types and let `write_lammps()` number them. `parameterize()`, `refine_large_topology()` and `Polymer.refine_junctions()` replace the force field, so they drop kept IDs with a warning.
 
 ## Generating OPLS-AA parameters with LigParGen

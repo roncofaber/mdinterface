@@ -85,6 +85,29 @@ def find_missing_angles(nas):
             missing.append(tuple(nas._sids[ii] for ii in tmp_ang_tuple))
     return missing
 
+def zero_dihedrals(bonds, dihedrals):
+    """
+    Zero-coefficient dihedrals for every bonded path ``a-b-c-d`` that ``dihedrals`` leaves out.
+
+    Atoms are identified by label. The term count follows the existing
+    dihedrals: five for multi/harmonic, four otherwise.
+    """
+    neighbors = {}
+    for bond in bonds:
+        a, b = bond.symbols
+        neighbors.setdefault(a, set()).add(b)
+        neighbors.setdefault(b, set()).add(a)
+    listed = {item.symbols for item in dihedrals} | {item.symbols[::-1] for item in dihedrals}
+    terms = [0.0] * (5 if any(item.values[4] is not None for item in dihedrals) else 4)
+    zeros = []
+    for bond in bonds:
+        b, c = bond.symbols
+        for a in neighbors[b] - {c}:
+            for d in neighbors[c] - {b, a}:
+                if (a, b, c, d) not in listed:
+                    zeros.append(Dihedral(a, b, c, d, *terms))
+    return zeros
+
 def find_missing_dihedrals(nas):
     tmp_dihedrals, _ = nas.dihedrals
     all_dihedrals = find_unique_paths_of_length(nas.graph, 3)

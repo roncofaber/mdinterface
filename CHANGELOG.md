@@ -6,6 +6,7 @@ All notable changes to mdinterface are documented here.
 
 ### Added
 - `Specie(lammps_data=...)` and `read_lammps_data_file()` read `lj/charmm` Pair Coeffs and PairIJ Coeffs, such as LAMMPS `write_data` output for `lj/charmm/coul/long`, when the 1-4 parameters equal eps and sigma, and raise `ValueError` when they differ.
+- `Specie(lammps_data=...)` adds zero-coefficient dihedrals for bonded four-atom paths the file leaves out, such as mdinterface 1.x output, and `SimCell.write_lammps(zero_dihedrals=False)` leaves all-zero dihedrals out.
 
 ### Changed
 - `Specie(lammps_data=...)` keeps the file's atom, bond, angle, dihedral and improper type IDs by default, including unused types, and `SimCell.write_lammps()` writes them unchanged, so input scripts that select types by number keep working; pass `keep_ids=False` to merge identical types and renumber.
