@@ -45,7 +45,7 @@ The pinned revision includes chemistry-preserving atom reordering required for R
 
 LigParGen requires [BOSS](http://zarbi.chem.yale.edu/software.html), a 32-bit binary. Point `mdinterface` to it via `BOSSdir` in the config file. Three modes are supported depending on how BOSS is available:
 
-The configuration file is read when LigParGen is invoked. An existing `BOSSdir` environment variable takes precedence over the file value.
+The configuration file is read when LigParGen is invoked. An existing `BOSSdir` environment variable takes precedence over the file value, and `MDINT_CONFIG_DIR` selects another directory holding `config.ini`. The pre-2.0 `BOSS_CONTAINER` key is no longer read; rename it to `BOSSdir`.
 
 === "Apptainer / Singularity (HPC)"
 
