@@ -492,3 +492,19 @@ def test_set_label_renames_one_label_everywhere():
         specie.set_label("X", "Y")
     with pytest.raises(ValueError, match="collide"):
         specie.set_label({"O_CH": "H_C"})
+
+
+def test_perchlorate_oxygen_pairs_are_extra_bonds_outside_the_graph():
+    from mdinterface.database import Perchlorate
+    clo4 = Perchlorate()
+    clo4.validate_force_field()
+    pairs, types = clo4.bonds
+    kinds = [clo4._btype[t].symbols for t in types]
+    assert clo4.graph.number_of_edges() == 4
+    assert sorted(kinds).count(("O", "O")) == 6 and len({tuple(sorted(p)) for p in pairs}) == 10
+    assert len(clo4.angles[0]) == 6 and not clo4.dihedrals[0]
+
+
+def test_extra_bonds_need_a_common_neighbor():
+    water = Specie("H2O", bonds=Bond("O", "H", kr=450, r0=0.9572), extra_bonds=Bond("H", "O", kr=1, r0=2))
+    assert water.bonds[1] == [0, 0]

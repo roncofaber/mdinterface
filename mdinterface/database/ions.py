@@ -226,7 +226,7 @@ class Perchlorate(Specie):
             }
 
         kwargs.setdefault("tot_charge", -1)
-        super().__init__(atoms=pclo, lj=lj, bonds=[b1, b2], angles=a1, cutoff=1.5, **kwargs)
+        super().__init__(atoms=pclo, lj=lj, bonds=b1, extra_bonds=b2, angles=a1, **kwargs)
         return
 
 

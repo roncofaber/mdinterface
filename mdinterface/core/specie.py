@@ -84,6 +84,11 @@ class Specie(object):
         Dihedral interaction definitions.
     impropers : Improper or list of Improper, optional
         Improper dihedral definitions.
+    extra_bonds : Bond or list of Bond, optional
+        Bonds between the end atoms of an angle (1-3 pairs, such as O-O
+        across Cl in perchlorate), matched by label like ``bonds``. They are
+        written as bonds but are not graph edges, so they add no angles or
+        dihedrals.
     lj : dict, optional
         Lennard-Jones parameters keyed by element symbol:
         ``{element: [epsilon (kcal/mol), sigma (Å)]}``.
@@ -152,10 +157,11 @@ class Specie(object):
                  angles=None, dihedrals=None, impropers=None, lj=None, cutoff=1.0,
                  name=None, lammps_data=None, fix_missing=False, chg_scaling=1.0,
                  pbc=False, ligpargen=False, tot_charge=None, prune_z=False,
-                 calc=None, keep_ids=None, smiles=None, seed=0):
+                 calc=None, keep_ids=None, smiles=None, seed=0, extra_bonds=None):
 
         # store int. variables
         self.cutoff = cutoff
+        self._old_extra_bonds = [*as_list(extra_bonds)] if extra_bonds is not None else []
         if smiles is not None:
             if atoms is not None or lammps_data is not None:
                 raise ValueError("smiles cannot be combined with atoms or lammps_data.")
@@ -372,8 +378,22 @@ class Specie(object):
     
     @property
     def bonds(self):
-        if not self._bmap: return [[], []]
-        return self._find_interactions(1, self._bmap)
+        bonds = self._find_interactions(1, self._bmap) if self._bmap else [[], []]
+        if self._xmap:
+            pairs, types = self._find_extra_bonds()
+            bonds = [bonds[0] + pairs, bonds[1] + types]
+        return bonds
+
+    def _find_extra_bonds(self):
+        found = {}
+        for i, _, k in find_unique_paths_of_length(self.graph, 2):
+            labels = (self._sids[i], self._sids[k])
+            symbols = tuple(label.split("_")[0] for label in labels)
+            for key, pair in ((labels, [i, k]), (labels[::-1], [k, i]), (symbols, [i, k]), (symbols[::-1], [k, i])):
+                if key in self._xmap:
+                    found.setdefault(frozenset((i, k)), (pair, self._xmap[key]))
+                    break
+        return [pair for pair, _ in found.values()], [index for _, index in found.values()]
     
     @property
     def angles(self):
@@ -445,6 +465,9 @@ class Specie(object):
             items = getattr(self, f"_old_{name}")
             setattr(self, f"_old_{name}", [item.replace(**changes) if ids[i] == index else item
                                             for i, item in enumerate(items)])
+            if kind == "b":
+                self._old_extra_bonds = [item.replace(**changes) if self._xmap[item.symbols] == index else item
+                                         for item in self._old_extra_bonds]
             self._swap_kept_type(old, new)
             self._update_topology_mappings()
             return getattr(self, f"_{kind}type")[index]
@@ -494,7 +517,7 @@ class Specie(object):
         self._kept_types = {kind: {key: swapped[id(kept)] if id(kept) in swapped else relabel(kept)
                                    for key, kept in table.items()}
                             for kind, table in self._kept_types.items()}
-        for name in ("bonds", "angles", "dihedrals", "impropers"):
+        for name in ("bonds", "angles", "dihedrals", "impropers", "extra_bonds"):
             setattr(self, f"_old_{name}", [relabel(item) for item in getattr(self, f"_old_{name}")])
         self._sids = np.array([rename(label) for label in self._sids])
         self._smap = {rename(label): index for label, index in self._smap.items()}
@@ -604,12 +627,15 @@ class Specie(object):
         """
         Update topology mappings.
         """
+        extra = self._old_extra_bonds
         for kind, name in zip("badi", ("bonds", "angles", "dihedrals", "impropers")):
             items = getattr(self, f"_old_{name}")
-            types, index = pmap.map_types(items, self._kept_types.get(name))
+            types, index = pmap.map_types(items + extra if kind == "b" else items, self._kept_types.get(name))
             setattr(self, f"_{kind}type", types)
             setattr(self, f"_{kind}map", {item.symbols: idx for item, idx in zip(items, index)})
-            setattr(self, f"_{kind}ids", np.array(index))
+            setattr(self, f"_{kind}ids", np.array(index[:len(items)]))
+            if kind == "b":
+                self._xmap = {item.symbols: idx for item, idx in zip(extra, index[len(items):])}
 
         # Update topology to ensure consistency
         self._update_topology_indexing()
