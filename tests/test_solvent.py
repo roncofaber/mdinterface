@@ -419,7 +419,8 @@ def test_seed_reproduces_packed_coordinates(water, na):
             density=1.0, concentration=None, conmodel=None, solute_pos=None, seed=7,
         ).atoms.positions
 
-    np.testing.assert_array_equal(pack(), pack())
+    # PACKMOL writes 0.001 Å, and its last digit can differ between runs on Windows
+    np.testing.assert_allclose(pack(), pack(), rtol=0, atol=0.002)
 
 
 class TestMakeSolventBoxRandomRegion:
