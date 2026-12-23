@@ -530,3 +530,33 @@ def test_make_solvent_box_accepts_a_volume_tuple():
     box = make_solvent_box(solvent=[Water()], solute=None, volume=(15.0, 15.0, 15.0), density=1.0,
                            nsolute=None, concentration=None, conmodel=None, solute_pos=None, seed=1)
     assert np.allclose(box.dimensions, [15, 15, 15, 90, 90, 90])
+
+
+@pytest.mark.parametrize("npoints", [11, 1001])
+@pytest.mark.parametrize("total", [0.7, 2, 20.4])
+def test_conmodel_places_one_ion_per_unit_of_cumulative_concentration(npoints, total):
+    from ase import units
+    from mdinterface.build.continuum2sim import discretize_concentration
+
+    z = np.linspace(0, 10, npoints)
+    profile = np.full(npoints, total / (1000 * units.mol / 1e27))
+    positions = discretize_concentration(None, profile, z, (10, 10, 10))
+    assert np.allclose(positions, (np.arange(round(total)) + 0.5) * 10 / total)
+
+
+@pytest.mark.parametrize(("content", "message"), [
+    (dict(solute=[Ion("Na")], nsolvent=1), "'nsolute', 'concentration' or 'conmodel'"),
+    (dict(), "'density' or 'nsolvent'"),
+])
+def test_content_without_an_amount_raises(water, content, message):
+    from mdinterface import SimCell
+
+    box = SimCell(xysize=[20, 20], verbose=False)
+    box.add_solvent(water, zdim=20, **content)
+    with pytest.raises(ValueError, match=message):
+        box.build()
+
+
+def test_numpy_solute_counts(na, cl, vol):
+    assert [i[1] for i in populate_solutes([na, cl], np.int64(3), vol)] == [3, 3]
+    assert [i[1] for i in populate_solutes([na, cl], np.array([1, 2]), vol)] == [1, 2]

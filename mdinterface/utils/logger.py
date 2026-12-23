@@ -30,6 +30,8 @@ Usage
 """
 
 import logging
+import sys
+import warnings
 
 _PACKAGE = "mdinterface"
 _FMT = "[mdi] %(levelname)s | %(message)s"
@@ -115,6 +117,14 @@ def set_verbosity(level) -> None:
             obj.handlers.clear()
             obj.setLevel(logging.NOTSET)
             obj.propagate = True
+
+
+def warn_user(message):
+    """Emit a ``UserWarning`` attributed to the first caller outside the package."""
+    level, frame = 1, sys._getframe()
+    while frame.f_back and frame.f_globals.get("__name__", "").split(".")[0] == _PACKAGE:
+        level, frame = level + 1, frame.f_back
+    warnings.warn(message, UserWarning, stacklevel=level)
 
 
 _HEADER_WIDTH = 44  # total character width of header and subheader lines

@@ -10,6 +10,7 @@ orchestration lives in ``box.py`` (``populate_box``).
 
 from typing import Any, Dict, List, Optional, Tuple, Union
 
+import numbers
 import warnings
 from dataclasses import replace
 
@@ -42,6 +43,9 @@ def _validate_solvent_box_parameters(
 ) -> None:
     """Validate parameter combinations for make_solvent_box."""
 
+    if solute and nsolute is None and concentration is None and conmodel is None:
+        raise ValueError("Give the amount of 'solute' with 'nsolute', 'concentration' or 'conmodel'.")
+
     if nsolute is not None and concentration is not None:
         raise ValueError("Cannot specify both 'nsolute' and 'concentration'. Use one or the other.")
 
@@ -66,6 +70,9 @@ def _validate_solvent_box_parameters(
 
     if len(solvents) > 1 and ratio is None and not isinstance(nsolvent, (list, tuple)):
         raise ValueError("For a solvent mixture, specify 'nsolvent' (list), 'ratio'+'density', or 'ratio'+'nsolvent'.")
+
+    if solvents and density is None and nsolvent is None:
+        raise ValueError("Give the amount of 'solvent' with 'density' or 'nsolvent'.")
 
     if density is not None and nsolvent is not None and ratio is None:
         warnings.warn(
@@ -96,6 +103,15 @@ def _warn_deprecated_solute_pos(solute_pos, stacklevel):
     if isinstance(solute_pos, str) and solute_pos in _DEPRECATED_SOLUTE_POS:
         warnings.warn(_DEPRECATED_SOLUTE_POS[solute_pos], MDInterfaceDeprecationWarning,
                       stacklevel=stacklevel + 1)
+
+
+def _plain_counts(counts):
+    """Molecule counts with NumPy scalars and arrays converted to int and list."""
+    if isinstance(counts, np.ndarray):
+        return counts.tolist()
+    if isinstance(counts, numbers.Integral) and not isinstance(counts, bool):
+        return int(counts)
+    return counts
 
 
 # ---------------------------------------------------------------------------
@@ -169,6 +185,7 @@ def populate_solutes(solute, nsolute, volume, solute_pos=None, conmodel=None, rn
         Generator for the random in-plane positions used with *conmodel*;
         ``None`` uses fresh entropy.
     """
+    nsolute = _plain_counts(nsolute)
     volume = np.array(volume)
     # Padded PACKMOL bounding box [xmin, ymin, zmin, xmax, ymax, zmax]
     box = [1.0, 1.0, 1.0, volume[0] - 1.0, volume[1] - 1.0, volume[2] - 1.0]
@@ -417,6 +434,7 @@ def _region_instructions(fr, parent_bounds, rng):
             "use concentration or nsolute for region fills."
         )
 
+    fr = replace(fr, nsolute=_plain_counts(fr.nsolute), nsolvent=_plain_counts(fr.nsolvent))
     children = _resolve_random_regions(fr.regions, fr.region.bounding_box(), rng, parent=fr.region)
     _validate_regions(children, fr.region.bounding_box(), parent=fr.region)
 
@@ -583,6 +601,7 @@ def make_solvent_box(
     else:
         solvents = [solvent]
 
+    nsolute, nsolvent = _plain_counts(nsolute), _plain_counts(nsolvent)
     _validate_solvent_box_parameters(nsolute, concentration, conmodel, solute,
                                      solvents, density, nsolvent, ratio)
 
