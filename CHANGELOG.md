@@ -11,8 +11,12 @@ All notable changes to mdinterface are documented here.
 - Rebuild systems made from `Graphene()` or another slab with a non-orthogonal cell.
 - Rebuild systems made with `conmodel`.
 - Give atoms with different parameters different labels.
+- Pass `unbonded_elements=[]`, or declare the `Bond`, for metal complexes and oxides built from coordinates.
+- Replace metal labels such as `Au_AuAuAuAuAu` with `Au_` in `lj` keys and label selections.
 
 ### Added
+- `Specie(connectivity=...)` takes bonded atom index pairs instead of detecting bonds, and `Specie(unbonded_elements=...)` selects elements that get no detected bonds.
+- Bond detection warns about pairs close to the distance limit and atoms with too many neighbours.
 - `Specie.update_type()` changes named parameters of one type, and `Specie.set_label()` renames atom-type labels in the atoms, types and interactions.
 - `Specie(extra_bonds=...)` takes bonds between the end atoms of an angle, written as bonds but kept out of the bond graph.
 - `Specie(lammps_data=...)` and `read_lammps_data_file()` read `lj/charmm` Pair Coeffs and PairIJ Coeffs, such as LAMMPS `write_data` output for `lj/charmm/coul/long`, when the 1-4 parameters equal eps and sigma, and raise `ValueError` when they differ.
@@ -20,6 +24,8 @@ All notable changes to mdinterface are documented here.
 
 ### Changed
 - Breaking: topology types are immutable values; `update()`, `set_label()`, `set_id()`, `set_resname()` and `set_formula()` are removed, and types with different kept type IDs, atom masses or classes no longer compare equal.
+- Breaking: metals get no detected bonds unless a `Bond` is declared for the pair, so their labels no longer list neighbours.
+- Breaking: detected bonds reach 0.4 Å beyond the covalent radii instead of 0.6 Å, which bonded H-H at 1.2 Å.
 - Breaking: `SimCell.write_lammps()` numbers molecules from 1 instead of 0; indices in Python still start at 0.
 - Breaking: `Specie` raises `ValueError` when atom types with one label, or interactions over the same labels, have different parameters, instead of using the last one.
 - `SimCell.build()` raises `ValueError` for a solute or solvent without an amount, a cell without atoms, a prebuilt layer with a sheared XY cell, and a non-orthogonal `hijack` cell with `stack_axis="x"` or `"y"`.

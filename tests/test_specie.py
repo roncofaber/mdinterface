@@ -586,3 +586,55 @@ def test_ring_search_is_bounded_on_fused_cages():
 
     rings = Specie(molecule("C60"))._find_rings()
     assert sorted(map(len, rings)) == [5] * 12 + [6] * 20
+
+
+def _pair(symbols, distance, **kwargs):
+    return Specie(ase.Atoms(symbols, positions=[[0, 0, 0], [0, 0, distance]]), **kwargs)
+
+
+@pytest.mark.parametrize(("symbols", "distance", "bonded"), [
+    ("H2", 0.741, True), ("F2", 1.412, True), ("OH", 1.2, True),
+    ("H2", 1.2, False), ("C2", 2.05, False), ("OH", 1.55, False),
+])
+def test_detected_bonds_reach_radii_plus_tolerance(symbols, distance, bonded):
+    assert _pair(symbols, distance).graph.number_of_edges() == bonded
+
+
+def test_metals_bond_only_when_asked():
+    platinum = ase.Atoms("PtPtN", positions=[[0, 0, 0], [2.7, 0, 0], [0, 2.0, 0]])
+    assert not Specie(platinum).graph.edges
+    assert set(Specie(platinum, bonds=Bond("N", "Pt_a", 100, 2.0)).graph.edges) == {(0, 2)}
+    assert set(Specie(platinum, unbonded_elements=[]).graph.edges) == {(0, 1), (0, 2)}
+
+
+def test_unbonded_elements_survive_repeat_and_position_updates():
+    atoms = ase.Atoms("OH", positions=[[0, 0, 0], [0, 0, 0.96]], cell=[5, 5, 5], pbc=True)
+    specie = Specie(atoms, unbonded_elements="H", pbc=True)
+    specie.repeat((2, 1, 1))
+    specie.update_positions(positions=specie.atoms.positions + 0.1)
+    assert not specie.graph.edges
+    with pytest.raises(ValueError, match="'Xx'"):
+        Specie("H2O", unbonded_elements=["Xx"])
+
+
+def test_connectivity_replaces_detection():
+    atoms = ase.Atoms("CCH", positions=[[0, 0, 0], [0, 0, 2.6], [0, 1.0, 0]])
+    specie = Specie(atoms, connectivity=[(0, 1)])
+    specie.update_positions(positions=atoms.positions * 1.5)
+    assert set(specie.graph.edges) == {(0, 1)}
+    assert not Specie("H2O", connectivity=[]).graph.edges
+    for pairs in ([(0, 3)], [(1, 1)], [(-1, 0)]):
+        with pytest.raises(ValueError, match="connectivity"):
+            Specie(atoms, connectivity=pairs)
+    with pytest.raises(ValueError, match="connectivity"):
+        Specie(smiles="CC", connectivity=[(0, 1)])
+
+
+@pytest.mark.parametrize(("atoms", "message"), [
+    (ase.Atoms("C2", positions=[[0, 0, 0], [0, 0, 1.88]]), "C0-C1 .* bonded"),
+    (ase.Atoms("C2", positions=[[0, 0, 0], [0, 0, 1.96]]), "C0-C1 .* not bonded"),
+    (ase.Atoms("H3", positions=[[0, 0, 0], [0, 0, 0.8], [0, 0, -0.8]]), "H0 has 2"),
+])
+def test_doubtful_detected_bonds_warn(atoms, message):
+    with pytest.warns(UserWarning, match=message):
+        Specie(atoms)

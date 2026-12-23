@@ -34,7 +34,7 @@ from mdinterface.utils.rings import find_rings, get_rings_containing_atoms
 from mdinterface.externals import run_ligpargen, run_OBChargeModel, calculate_RESP_charges,\
     relax_structure, run_aimd
     
-from mdinterface.utils.graphs import molecule_to_graph, find_unique_paths_of_length,\
+from mdinterface.utils.graphs import METALS, molecule_to_graph, find_unique_paths_of_length,\
     find_improper_idxs,find_relevant_distances, find_atom_types
 
 import copy
@@ -94,8 +94,17 @@ class Specie(object):
         Lennard-Jones parameters keyed by element symbol:
         ``{element: [epsilon (kcal/mol), sigma (Å)]}``.
     cutoff : float, default 1.0
-        Scale factor applied to covalent radii when building the bond graph.
-        Increase slightly for flexible molecules with long bonds.
+        Scale factor of the covalent radii in bond detection, which bonds
+        atoms closer than the sum of their radii plus 0.4 Å. Not used when
+        the bonds come from SMILES, RDKit, a data file or *connectivity*.
+    unbonded_elements : str or list of str, optional
+        Elements that get no detected bonds, except to elements they share a
+        ``bonds`` entry with. Defaults to all metals; ``[]`` detects bonds
+        between all elements.
+    connectivity : list of (int, int), optional
+        Bonded atom index pairs, which replace bond detection. ``[]`` means
+        no bonds. Cannot be combined with ``smiles``, an RDKit molecule or
+        ``lammps_data``.
     name : str, optional
         Residue name identifying this species in assembled systems and
         exported files. Defaults to the chemical formula. Distinct species
@@ -158,10 +167,17 @@ class Specie(object):
                  angles=None, dihedrals=None, impropers=None, lj=None, cutoff=1.0,
                  name=None, lammps_data=None, fix_missing=False, chg_scaling=1.0,
                  pbc=False, ligpargen=False, tot_charge=None, prune_z=False,
-                 calc=None, keep_ids=None, smiles=None, seed=0, extra_bonds=None):
+                 calc=None, keep_ids=None, smiles=None, seed=0, extra_bonds=None,
+                 unbonded_elements=None, connectivity=None):
 
         # store int. variables
         self.cutoff = cutoff
+        self._unbonded = METALS if unbonded_elements is None else frozenset(as_list(unbonded_elements))
+        unknown = sorted(self._unbonded - set(ase.data.chemical_symbols[1:]))
+        if unknown:
+            raise ValueError(f"unbonded_elements contains unknown element symbols: {unknown}.")
+        self._bonded_pairs = {frozenset(label.split("_")[0] for label in bond.symbols)
+                              for bond in ([] if bonds is None else as_list(bonds))}
         if smiles is not None:
             if atoms is not None or lammps_data is not None:
                 raise ValueError("smiles cannot be combined with atoms or lammps_data.")
@@ -195,6 +211,10 @@ class Specie(object):
                 atom_types = atom_types_tmp
         
         chemical_mol = stored_molecule(atoms)
+        if connectivity is not None:
+            if chemical_mol is not None or lammps_data is not None:
+                raise ValueError("connectivity cannot be combined with smiles, an RDKit molecule or lammps_data.")
+            self._store_connectivity(atoms, connectivity)
         if chemical_mol is not None and tot_charge is not None:
             if Chem.GetFormalCharge(chemical_mol) != tot_charge:
                 raise ValueError("tot_charge conflicts with the SMILES/RDKit formal charge.")
@@ -215,7 +235,7 @@ class Specie(object):
                                  for bond in ([] if extra_bonds is None else as_list(extra_bonds))]
 
         # set up atoms and generate graph of specie
-        self.set_atoms(atoms, cutoff, prune_z=prune_z)
+        self.set_atoms(atoms, cutoff, prune_z=prune_z, warn=True)
         self.atoms.info.pop("mdinterface_types", None)
         
         # read atom_types from LJ
@@ -786,7 +806,15 @@ class Specie(object):
         
         return
     
-    def set_atoms(self, atoms, cutoff=1.0, prune_z=False):
+    @staticmethod
+    def _store_connectivity(atoms, connectivity):
+        pairs = np.array(connectivity, dtype=int).reshape(-1, 2)
+        if np.any(pairs < 0) or np.any(pairs >= len(atoms)) or np.any(pairs[:, 0] == pairs[:, 1]):
+            raise ValueError(f"connectivity needs pairs of different atom indices from 0 to {len(atoms) - 1}.")
+        atoms.info["mdinterface_bonds"] = [tuple(pair) for pair in pairs.tolist()]
+        atoms.set_array("topology_atom_id", np.arange(len(atoms), dtype=int))
+
+    def set_atoms(self, atoms, cutoff=1.0, prune_z=False, warn=False):
         
         # make sure no mess
         calc = atoms.calc
@@ -816,7 +844,8 @@ class Specie(object):
             self._graph.add_nodes_from((i, {"element": symbol}) for i, symbol in enumerate(atoms.get_chemical_symbols()))
             self._graph.add_edges_from((index[a], index[b]) for a, b in atoms.info["mdinterface_bonds"] if a in index and b in index)
         else:
-            self._graph = molecule_to_graph(atoms, cutoff_scale=cutoff)
+            self._graph = molecule_to_graph(atoms, cutoff_scale=cutoff, unbonded=self._unbonded,
+                                            bonded_pairs=self._bonded_pairs, warn=warn)
 
         return
     
@@ -1129,7 +1158,7 @@ class Specie(object):
         if cellpar is not None:
             atoms.set_cell(cellpar)
             
-        self.set_atoms(atoms, cutoff=self.cutoff, prune_z=prune_z)
+        self.set_atoms(atoms, cutoff=self.cutoff, prune_z=prune_z, warn=True)
         
         return
     

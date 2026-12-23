@@ -9,12 +9,14 @@ and shortest-path distances used during topology construction.
 """
 
 # repo
-from .auxiliary import atoms_to_indexes, as_list
+from .auxiliary import as_list
+from .logger import warn_user
 
 # not repo
 import collections
 import numpy as np
 from ase import neighborlist
+from ase.data import chemical_symbols, covalent_radii
 from collections import defaultdict
 
 # networking
@@ -43,43 +45,77 @@ def get_nth_neighbors(graph, start_node, n):
 
     return neighbors
 
-def molecule_to_graph(molecule, cutoff_scale=1.0):
-    
-    # Generate cutoff
-    cutOff = cutoff_scale*np.array(neighborlist.natural_cutoffs(molecule))
-    ignore_atoms = ""  # Assuming ignore_atoms is an empty string
-    cutOff[atoms_to_indexes(molecule, ignore_atoms)] = 0
+BOND_TOLERANCE = 0.4  # Å beyond the covalent radii, as in CSD connectivity
+_DOUBTFUL_MARGIN = 0.1
+_MAX_NEIGHBORS = {"H": 1, "B": 4, "C": 4, "N": 4, "O": 3, "F": 1}
+_NONMETALS = set("H He B C N O F Ne Si P S Cl Ar Ge As Se Br Kr Sb Te I Xe At Rn".split())
+METALS = frozenset(chemical_symbols[1:]) - _NONMETALS
 
-    # Calculate neighbor list
-    neighborList = neighborlist.NeighborList(cutOff, self_interaction=False, bothways=True)
-    neighborList.update(molecule)
 
-    # Check if it's a polymer
-    is_polymer = "is_connected" in molecule.arrays
-    
-    # Generate graph
-    G = nx.Graph()
-    
+def molecule_to_graph(molecule, cutoff_scale=1.0, unbonded=METALS, bonded_pairs=(), warn=False):
+    """
+    Bond graph of a structure from interatomic distances.
+
+    Atoms are bonded when closer than the sum of their covalent radii, times
+    *cutoff_scale*, plus ``BOND_TOLERANCE``.
+
+    Parameters
+    ----------
+    molecule : ase.Atoms
+        Structure to analyse, with its periodic boundary conditions.
+    cutoff_scale : float, default 1.0
+        Scale factor of the covalent radii.
+    unbonded : collection of str
+        Elements that form no bonds. Defaults to all metals.
+    bonded_pairs : collection of frozenset of str
+        Element pairs that bond even if *unbonded* names one of them.
+    warn : bool, default False
+        Emit a ``UserWarning`` for distances close to the limit and atoms
+        with more neighbours than their element allows.
+
+    Returns
+    -------
+    networkx.Graph
+        Nodes are atom indices with an ``element`` attribute.
+    """
     symbols = molecule.get_chemical_symbols()
-    node_attr = []
-    for ii in range(len(molecule)):
-        na = (ii, {"element": symbols[ii]})
-        node_attr.append(na)
-    
-    G.add_nodes_from(node_attr)
-    
-    # Iterate through neighbors to add edges
-    for atom_index, bonded_atoms in enumerate(neighborList.nl.neighbors):
-        for neighbor_index in bonded_atoms:
-            if is_polymer:
-                # Skip if the atoms belong to different monomers and are not connected
-                if molecule.arrays["mon_id"][atom_index] != molecule.arrays["mon_id"][neighbor_index]:
-                    if not (molecule.arrays["is_connected"][atom_index] and molecule.arrays["is_connected"][neighbor_index]):
-                        continue
-            # Add edge between the atoms
-            G.add_edge(atom_index, neighbor_index)
-    
-    return G
+    graph = nx.Graph()
+    graph.add_nodes_from((index, {"element": symbol}) for index, symbol in enumerate(symbols))
+
+    radii = cutoff_scale * covalent_radii[molecule.numbers]
+    first, second, distances = neighborlist.neighbor_list(
+        "ijd", molecule, radii + (BOND_TOLERANCE + _DOUBTFUL_MARGIN) / 2)
+    excess = distances - radii[first] - radii[second] - BOND_TOLERANCE
+    linked = "is_connected" in molecule.arrays
+
+    doubtful = {}
+    for i, j, distance, extra in sorted(zip(first.tolist(), second.tolist(), distances.tolist(), excess.tolist())):
+        pair = frozenset((symbols[i], symbols[j]))
+        if not pair.isdisjoint(unbonded) and pair not in bonded_pairs:
+            continue
+        if linked and molecule.arrays["mon_id"][i] != molecule.arrays["mon_id"][j] \
+                and not (molecule.arrays["is_connected"][i] and molecule.arrays["is_connected"][j]):
+            continue
+        if extra < 0:
+            graph.add_edge(i, j)
+        if i < j and abs(extra) < _DOUBTFUL_MARGIN:
+            doubtful[f"{symbols[i]}{i}-{symbols[j]}{j}"] = (distance, "bonded" if extra < 0 else "not bonded")
+
+    if warn:
+        _warn_doubtful_bonds(graph, doubtful)
+    return graph
+
+
+def _warn_doubtful_bonds(graph, doubtful):
+    notes = [f"{name} at {distance:.2f} Å counts as {status}" for name, (distance, status) in doubtful.items()]
+    for node, element in graph.nodes(data="element"):
+        neighbors = len(set(graph[node]) - {node})
+        if neighbors > _MAX_NEIGHBORS.get(element, neighbors):
+            notes.append(f"{element}{node} has {neighbors} bonds")
+    if notes:
+        more = f" and {len(notes) - 3} more" if len(notes) > 3 else ""
+        warn_user(f"Doubtful bonds detected from distances: {'; '.join(notes[:3])}{more}. Check the geometry, or set "
+                  "the bonds with connectivity or smiles.")
 
 def find_atom_types(graph, max_depth=1):
     

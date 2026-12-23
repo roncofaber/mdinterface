@@ -100,6 +100,25 @@ co2 = Specie(mol, charges=[-0.3298, 0.6596, -0.3298])
 
 Bonds between the end atoms of an angle that are not chemically bonded, such as perchlorate's O-O terms across Cl, go in `extra_bonds=[Bond("O", "O", kr=33.445, r0=2.459)]`. They are written as bonds but are not graph edges, so they add no angles or dihedrals; written as bonds, they also count as bonded for LAMMPS `special_bonds` and GROMACS exclusions.
 
+## How bonds are found
+
+Bonds come from the SMILES, RDKit molecule or data file when there is one. For other inputs, give them as atom index pairs, or let `Specie` detect them from distances:
+
+```python
+co2 = Specie(mol, connectivity=[(0, 1), (0, 2)])  # these bonds only; [] for none
+```
+
+Detection bonds two atoms closer than the sum of their covalent radii plus 0.4 Å; `cutoff` scales the radii. It runs again when the coordinates change. A `UserWarning` names pairs within 0.1 Å of that limit and atoms with too many neighbours, such as hydrogen with two.
+
+Metals get no detected bonds. To change that:
+
+| Input | Detected bonds |
+|---|---|
+| default | None to metals |
+| `bonds=[Bond("Pt", "N", kr=..., r0=...)]` | Also Pt-N, but not Pt-Pt |
+| `unbonded_elements=["Au"]` | All except those of Au |
+| `unbonded_elements=[]` | All, metals included |
+
 ## Changing types
 
 Atom, bond, angle, dihedral and improper types are immutable. `replace()` returns a changed copy, such as `Bond("O", "H", kr=450, r0=0.9572).replace(kr=500)`. To change a species' types, use its methods, which keep its atoms, interactions and kept type IDs consistent:
