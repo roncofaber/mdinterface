@@ -13,6 +13,7 @@ from mdinterface.io.read import read_lammps_data_file
 import logging
 import math
 from mdinterface.utils.auxiliary import _clean_charge
+from mdinterface.utils.logger import warn_user
 
 import numpy as np
 import os
@@ -185,9 +186,8 @@ def _balanced_cuts(specie, n_cuts, candidates):
             return [], [node_set]
         edge = _best_cut(node_set)
         if edge is None:
-            logger.warning(
-                "No valid cut bond found in a segment of %d atoms -- "
-                "that segment may exceed 200 atoms.", len(node_set))
+            warn_user(f"No valid cut bond found in a segment of {len(node_set)} atoms -- "
+                      "that segment may exceed 200 atoms.")
             return [], [node_set]
         i, j = edge
         available.discard(frozenset([i, j]))
@@ -280,9 +280,11 @@ def run_ligpargen(system, charge=None, is_snippet=False):
     if not os.environ.get("BOSSdir"):
         mdint = os.environ.get("MDINT_CONFIG_DIR", "~/.config/mdinterface")
         config_file = os.path.join(os.path.expanduser(mdint), "config.ini")
+        legacy = ("; the BOSS_CONTAINER key is no longer read, rename it to BOSSdir"
+                  if os.environ.get("BOSS_CONTAINER") else "")
         raise LigParGenError(
             "BOSSdir is not configured. Export BOSSdir or set it under [settings] "
-            f"in {config_file}"
+            f"in {config_file}{legacy}"
         )
 
     # all ligpargen files go in a temp dir; kept on failure for inspection
@@ -353,6 +355,8 @@ def run_ligpargen(system, charge=None, is_snippet=False):
             output_file, is_snippet=is_snippet)
         if not np.array_equal(original_numbers, system.numbers):
             raise ValueError("LigParGen output atom ordering differs from the input.")
+        atoms, bonds, angles, dihedrals, impropers = (
+            [item.replace(source_id=None) for item in items] for items in (atoms, bonds, angles, dihedrals, impropers))
     except Exception as e:
         raise LigParGenError(
             f"LigParGen output could not be read from {output_file}",
@@ -486,8 +490,7 @@ def _refine_large_specie_topology(specie, snippet_radius, cap_element, segment_s
         seg_charges = sn_sys.get_initial_charges()
         for pos, orig_idx in enumerate(seg_indices):
             charges[orig_idx]            = seg_charges[pos]
-            atom_types_ordered[orig_idx] = sn_atypes[pos]
-            atom_types_ordered[orig_idx].set_label(real_sids[pos])
+            atom_types_ordered[orig_idx] = sn_atypes[pos].replace(label=real_sids[pos])
 
     # ------------------------------------------------------------------
     # 3. Rebuild topology from assembled segment results

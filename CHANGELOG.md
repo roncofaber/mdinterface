@@ -4,6 +4,79 @@ All notable changes to mdinterface are documented here.
 
 ## [Unreleased]
 
+### Upgrade notes
+- Replace `update()`, `set_label()` and attribute assignment on `Atom`, `Bond`, `Angle`, `Dihedral` and `Improper` with `replace()`, which returns a changed copy.
+- Change a species' types with `Specie.update_type()` and `Specie.set_label()`.
+- Add 1 to molecule IDs in input scripts and analysis that select molecules of written data files by number.
+- Rebuild systems made from `Graphene()` or another slab with a non-orthogonal cell.
+- Rebuild systems made with `conmodel`.
+- Give atoms with different parameters different labels.
+- Pass `unbonded_elements=[]`, or declare the `Bond`, for metal complexes and oxides built from coordinates.
+- Call `Specie.detect_bonds()` after reactive runs that relied on bonds changing with the coordinates.
+- Replace metal labels such as `Au_AuAuAuAuAu` with `Au_` in `lj` keys and label selections.
+
+### Added
+- `Specie(connectivity=...)` takes bonded atom index pairs instead of detecting bonds, and `Specie(unbonded_elements=...)` selects elements that get no detected bonds.
+- `Specie.detect_bonds()` finds the bonds again in the current structure, for example after a reactive simulation.
+- Bond detection warns about pairs close to the distance limit and atoms with too many neighbours.
+- `Specie.update_type()` changes named parameters of one type, and `Specie.set_label()` renames atom-type labels in the atoms, types and interactions.
+- `Specie(extra_bonds=...)` takes bonds between the end atoms of an angle, written as bonds but kept out of the bond graph.
+- `Specie(lammps_data=...)` and `read_lammps_data_file()` read `lj/charmm` Pair Coeffs and PairIJ Coeffs, such as LAMMPS `write_data` output for `lj/charmm/coul/long`, when the 1-4 parameters equal eps and sigma, and raise `ValueError` when they differ.
+- `Specie(lammps_data=...)` adds zero-coefficient angles and dihedrals for bonded paths the file leaves out, such as mdinterface 1.x output, and `SimCell.write_lammps(zero_interactions=False)` leaves out angles, dihedrals and impropers with zero force constants.
+
+### Changed
+- Breaking: topology types are immutable values; `update()`, `set_label()`, `set_id()`, `set_resname()` and `set_formula()` are removed, and types with different kept type IDs, atom masses or classes no longer compare equal.
+- Breaking: metals get no detected bonds unless a `Bond` is declared for the pair, so their labels no longer list neighbours.
+- Breaking: detected bonds reach 0.4 Å beyond the covalent radii instead of 0.6 Å, which bonded H-H at 1.2 Å.
+- Breaking: `SimCell.write_lammps()` numbers molecules from 1 instead of 0; indices in Python still start at 0.
+- Breaking: `Specie` raises `ValueError` when atom types with one label, or interactions over the same labels, have different parameters, instead of using the last one.
+- `SimCell.build()` raises `ValueError` for a solute or solvent without an amount, a cell without atoms, a prebuilt layer with a sheared XY cell, and a non-orthogonal `hijack` cell with `stack_axis="x"` or `"y"`.
+- Conditions that were only logged, and so hidden by default, emit `UserWarning`.
+- `build(layered=True)` keeps atomic layers joined by bonds in one molecule.
+- The NetworkX floor is raised to 3.1.
+- Bonded-type comments and metadata annotations of slab and prebuilt layers carry the layer's `_s{i}` suffix, so two layers of one species can be told apart.
+- `SimCell.build(stack_axis="x")` and `stack_axis="y"` rotate the system instead of mirroring it, so chiral molecules keep their handedness; the former stacking coordinate now runs in reverse (`xsize - x` or `ysize - y`).
+- `Specie(lammps_data=...)` keeps the file's atom, bond, angle, dihedral and improper type IDs by default, including unused types, and `SimCell.write_lammps()` writes them unchanged, so input scripts that select types by number keep working; pass `keep_ids=False` to merge identical types and renumber.
+- `SimCell.write_lammps()` keeps the molecule IDs of species read with `keep_ids=True` and numbers other molecules, tiled copies and colliding IDs after the highest kept ID.
+- LAMMPS data, coefficient, GROMACS `.itp`, `.top` and `.gro` files name the mdinterface version and source commit in their title or header line, and `structure.json` adds `generator.commit`.
+- `SimCell.add_prebuilt()` keeps the layer's positions instead of centering it in its cell, and `Specie(lammps_data=..., pbc=True)` keeps the file's box with positions measured from its lower corner, so a periodic data file round-trips with its coordinates.
+- `SimCell.write_lammps()` writes atoms outside the box wrapped into it with image flags, as LAMMPS `write_data` does, so molecules read unwrapped from image flags round-trip; files whose atoms all lie in the box are unchanged.
+- `SimCell.write_lammps()` raises `ValueError` when kept type IDs of different species conflict or leave gaps.
+- `write_lammps()` metadata adds a `type_ids` key with each output type's source ID, species and use; `schema_version` stays 1.
+- `write_lammps_coefficients()` takes a `TypeMap` from `mdinterface.io.typemap.build_type_map()` instead of sorted type lists, and `SimCell.get_sorted_attribute()` is removed.
+- `Polymer` accepts and forwards `keep_ids`.
+- The LigParGen error for a missing `BOSSdir` names a leftover pre-2.0 `BOSS_CONTAINER` config key, which is no longer read.
+
+### Fixed
+- Bonds detected from coordinates stay fixed when atoms move; a stretched bond was dropped, with its angles, after a relaxation or MD run.
+- Slabs with a non-orthogonal cell, such as `Graphene()`, tile to an intact lattice at every size; many sizes had mismatched rows at the Y boundary.
+- `Graphene()` slabs carry their improper terms: `Improper("C")` with unset neighbours now applies to every three-coordinated atom of that label or element.
+- `build(layered=True)` keeps bonds between atomic layers, which were dropped.
+- `Specie.repeat()` connects bonds read from a periodic data file to the neighbouring copy instead of across the whole cell, and keeps the species' `cutoff`.
+- `conmodel` places one ion per unit of the cumulative concentration, so the ion count matches the profile's integral on any grid.
+- `calculate_RESP_charges()` works with pymbxas versions that name the GPU argument `is_gpu` and have no `md` module.
+- `make_ase_calc_pyscf()` applies its default functional, method and GPU settings, and passes each argument to the pymbxas function that accepts it.
+- `Polymer.refine_junctions()` keeps interactions declared by element or with wildcards.
+- `Specie.relax_structure()`, `run_aimd()` and `repeat()` keep the attached calculator.
+- `build(hijack=..., stack_axis="x")` and `"y"` keep the hijacked cell.
+- `SimCell.to_ase()` accepts isotopes such as deuterium.
+- `Metal111(lj=[epsilon, r0])` accepts the documented list.
+- `nsolute` and `nsolvent` accept NumPy integers and arrays.
+- Ring detection finishes on fused cages such as C60.
+- `Polymer.refine_junctions()` applies a junction's refined parameters only to the atoms around that junction; chains built from explicit parameter lists, whose repeats share labels, also changed matching atoms at chain ends and other junctions.
+- `Polymer.refine_junctions()` and `Specie.parameterize()` replace stored interactions with refined ones listed in the opposite atom order, which were ignored.
+- `Perchlorate` passes `validate_force_field()` and can be written with coefficients: its O-O terms are extra bonds, so they no longer create Cl-O-O and O-O-O paths without angle types. Its oxygen label is now `O_Cl`.
+- `Specie` keeps impropers whose central atom is not their lowest-numbered atom, which were silently dropped when read from a LAMMPS data file or LigParGen output.
+- `SimCell.write_gromacs()` exports tiled slabs and repeated slab or prebuilt layers of one species, each as a molecule of its tiled slab, named `{resname}_s{i}` when layers share a name; `.itp` atom names are element symbols, matching the `.gro` file.
+- `SimCell.add_solvent(dilate=...)` counts solvent and solute for the undilated box, so `concentration` no longer multiplies the solute count by `dilate`, and regions no longer overpack the solvent.
+- `SimCell.build()` skips slab layers with `nlayers=0` instead of raising `AttributeError`, and `populate_box()` returns `None` without running PACKMOL when every count is zero.
+- `make_solvent_box()` accepts a tuple or array `volume`.
+- `DATAWriter` header counts only interactions inside the written selection, and rows without charges are labelled `Atoms # molecular`.
+- `Specie(lammps_data=...)` reads header type counts separated by tabs.
+- `SimCell.add_prebuilt()` no longer tiles a layer whose cell is smaller than the requested XY size; the layer keeps its own cell.
+- `SimCell.write_lammps()` with coefficients writes data files with the permissions set by the umask instead of `0600`, which hid them from group members on shared storage.
+- `load_config()` reads `config.ini` from `MDINT_CONFIG_DIR` when it is set, so the file read matches the path named in the LigParGen `BOSSdir` error.
+
 ## [2.1.0] - 2026-12-01
 
 Requires Python 3.11 and makes solvent building reproducible and explicit: seeds cover PACKMOL, molecule counts are rounded and reported, and impossible requests raise instead of silently dropping molecules. Relaxation and MD work with any ASE calculator, and LAMMPS data files written by LAMMPS or mdinterface read back reliably.

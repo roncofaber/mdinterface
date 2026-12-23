@@ -59,7 +59,7 @@ BOSSdir = /path/to/boss          # native directory
 # BOSSdir = boss-container:latest  # Docker image
 ```
 
-The configuration file is read when LigParGen is invoked. An existing `BOSSdir` environment variable takes precedence over the file value.
+The configuration file is read when LigParGen is invoked. An existing `BOSSdir` environment variable takes precedence over the file value, and `MDINT_CONFIG_DIR` selects another directory holding `config.ini`. The pre-2.0 `BOSS_CONTAINER` key is no longer read; rename it to `BOSSdir`.
 
 BOSS is a 32-bit binary that can be awkward to run on modern systems. The [boss-container](https://github.com/roncofaber/boss-container) repo provides a ready-to-build Docker/Apptainer image that handles the 32-bit library setup.
 

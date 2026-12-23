@@ -33,17 +33,19 @@ gold = Metal111("Au")
 simbox.add_slab(gold, nlayers=4)
 ```
 
-When multiple slabs are present, each gets distinct atom-type labels (`_s0`, `_s1`, …) so their force-field parameters remain independent.
+A non-orthogonal cell, such as a hexagonal one, is repeated along Y until the tiles form an orthogonal supercell, so the slab can be larger than the requested size. A cell without a small orthogonal supercell raises `ValueError`.
+
+When multiple slabs are present, each gets distinct atom-type labels (`_s0`, `_s1`, …) so their force-field parameters remain independent; its bonded types carry the same suffix in their comments and metadata annotations.
 
 ### `add_prebuilt(species, nlayers)`
 
-Like `add_slab`, but skips XY tiling — the species positions are used exactly as provided. Intended for structures taken from a previous MD run or geometry optimisation (e.g. a relaxed electrode loaded with `hijack` and then saved back as a `Specie`).
+Like `add_slab`, but skips XY tiling — the species positions are used exactly as provided, so its XY cell must be orthogonal. Intended for structures taken from a previous MD run or geometry optimisation (e.g. a relaxed electrode loaded with `hijack` and then saved back as a `Specie`).
 
 ```python
 simbox.add_prebuilt(relaxed_electrode, nlayers=1)
 ```
 
-Any centering or trimming should be done on the species before passing it here.
+The layer is not centered, so its positions in the species cell are kept. For a periodic LAMMPS data file, load it with `Specie(lammps_data="system.data", pbc=True)`: the species then keeps the file's box and its positions measured from the box's lower corner, and a single prebuilt layer writes the same coordinates back. The reader unwraps atoms with their image flags; `write_lammps()` wraps atoms outside the box back into it and writes their image flags, as LAMMPS `write_data` does. Without `pbc=True`, the species is a molecule centered on its center of mass. Any centering or trimming should be done on the species before passing it here.
 
 ### `add_solvent(solvent, zdim, ...)`
 
@@ -179,10 +181,11 @@ simbox.add_solvent(
 | `ratio` | Molar ratio for multi-solvent mixtures |
 | `solute` | `Specie` or list of `Specie` to dissolve |
 | `nsolute` | Molecule count per solute species |
+| `conmodel` | Concentration profile per solute, as a list of `(z, concentration)` arrays in Å and Molar; one ion is placed each time the cumulative ion count along z grows by one |
 | `solute_pos` | Placement region: `None`, `"center"`, or a `Region` instance. `"left"`/`"right"` strings are deprecated - pass an equivalent `Box` instead (e.g. `Box.from_bounds(...)`) |
 | `regions` | List of `FilledRegion` (from `SomeRegion(...).fill(...)`) for spatially heterogeneous sub-regions within the layer |
 | `seed` | RNG seed for the whole layer (random regions, `conmodel` positions and PACKMOL), for reproducible coordinates |
-| `dilate` | Expand the PACKMOL box by this fraction to help convergence |
+| `dilate` | Expand the PACKMOL box by this fraction to help convergence; densities and concentrations still count molecules for the undilated box |
 | `packmol_tolerance` | PACKMOL distance tolerance in Angstroms (default 2.0) |
 
 ### `add_vacuum(zdim)`
@@ -203,24 +206,26 @@ simbox.build(padding=0.5, center=False, stack_axis="z")
 |-----------|-------------|
 | `padding` | Extra space (Angstroms) added above/below each PACKMOL region |
 | `center` | Default `False`. If `True`, translate the first layer to the box midpoint using its allocated thickness, then wrap individual atoms into the box. |
-| `layered` | Keep per-layer residue numbering instead of merging |
+| `layered` | Give each atomic layer of a slab its own molecule ID, such as each sheet of a graphene stack; layers joined by the species' bonds stay one molecule |
 | `match_cell` | `True` (default): stretch all slabs to the largest XY cell, ensuring a consistent solid/liquid interface. `False`: each slab keeps its natural tiled XY. A `Specie`: lock XY to that species' cell and stretch everything else to match — useful when a pre-relaxed slab or polymer defines the cell. |
-| `hijack` | Replace positions and cell with a prebuilt `ase.Atoms` object holding the same atoms in the same order; a different atom count raises `ValueError` and differing elements warn |
+| `hijack` | Replace positions and cell with a prebuilt `ase.Atoms` object holding the same atoms in the same order; a different atom count raises `ValueError` and differing elements warn. Its frame is the Z-stacked one, which `stack_axis` then rotates |
 | `stack_axis` | Stacking direction: `"z"` (default), `"x"`, or `"y"` |
 
 Starting in 2.0.0, `center=True` places the first layer at the box midpoint. In 1.5.4 it placed that layer across the periodic boundary. For a 100 Å box whose first layer is 20 Å thick, the layer now occupies 40-60 Å instead of 90-100 Å and 0-10 Å. Update coordinate-based selections, restraints, and analysis bins accordingly. `center=False` is unchanged. Centering does not guarantee that the periodic seam falls in vacuum, and atom-wise wrapping can split other molecules across the boundary. `stack_axis` moves the centering behavior to the selected axis; `hijack` overrides the centered coordinates.
 
 ### Stacking axis
 
-By default the system is assembled along Z. Use `stack_axis` to permute coordinates at the end:
+By default the system is assembled along Z. Use `stack_axis` to rotate coordinates at the end:
 
 ```python
 simbox.build(stack_axis="x")   # stacking direction becomes X
 ```
 
-This is a coordinate permutation applied after assembly, but the build process itself always runs along Z.
+This is a rotation applied after assembly, so chiral molecules keep their handedness: `"x"` maps (x, y, z) to (z, y, xsize - x) and `"y"` maps it to (x, z, ysize - y). The build process itself always runs along Z.
 
 ## Output
+
+Every file mdinterface writes names its version and source commit in the title or first comment line, for example `LAMMPS data file via MDAnalysis and mdinterface 2.1.0 (commit 0b000e20077d)`. The commit comes from the git checkout mdinterface runs from, with `-dirty` when tracked files have uncommitted changes, or from pip's record of a git install; otherwise only the version appears.
 
 Export optional machine-readable structural metadata alongside LAMMPS data:
 
@@ -228,7 +233,7 @@ Export optional machine-readable structural metadata alongside LAMMPS data:
 simbox.write_lammps("data.lammps", metadata="structure.json")
 ```
 
-`structure.json` uses schema `mdinterface.structure`, version 1. It records the final exported atom, molecule and type IDs, element/species labels, masses, charges, coordinates, species groups, all exported bonded connectivity, cell bounds/tilts, coefficient tokens/annotations, mdinterface version and the SHA-256 checksum of `data.lammps`. IDs and numerical values follow the written file, including type renumbering and output rounding. Check the schema and checksum before consuming it. Molecule ID zero is a valid exported ID; it is not remapped in JSON.
+`structure.json` uses schema `mdinterface.structure`, version 1. It records the final exported atom, molecule and type IDs, element/species labels, masses, charges, coordinates, species groups, all exported bonded connectivity, cell bounds/tilts, coefficient tokens/annotations, mdinterface version and commit and the SHA-256 checksum of `data.lammps`. IDs and numerical values follow the written file, including type renumbering and output rounding. Types and molecules of species read with `keep_ids=True` keep their source IDs. Types of other species follow the highest kept ID: atom types alphabetically by label, interaction types in the same order as without kept IDs. Kept types of different species that share an ID and parameters share the output type; different parameters under one ID, or kept IDs with gaps, raise `ValueError`. The `type_ids` key lists each output type per kind with its `source_id` (null when not kept), the species that declare or use it, and whether any atom or interaction uses it. Check the schema and checksum before consuming it. Molecule ID zero is a valid exported ID; it is not remapped in JSON.
 
 The optional export requires explicit elements and charges for `full` style. `atomic` style records molecule IDs and charges as null because those fields are not exported. `write_coeff=False` describes only what remains in the resulting file, not omitted topology or coefficients. Metadata paths must differ from the data path and must not already exist. Omitting `metadata` preserves existing behavior.
 
@@ -245,6 +250,8 @@ atoms = simbox.to_ase()
 universe = simbox.universe
 ```
 
+Molecule IDs in the file start at 1, because LAMMPS reads 0 as "no molecule" in commands such as `compute chunk/atom molecule`; residue indices in Python start at 0.
+
 LAMMPS data files label each section with a style comment that describes its parameter format: `Atoms # full` or `Atoms # atomic`, `Pair Coeffs # lj/cut` (epsilon and sigma), `harmonic` bonds and angles, `opls` or five-term `multi/harmonic` dihedrals, and `cvff` impropers. LAMMPS warns when these differ from the styles defined in the input script. The comments do not choose cutoffs, Coulomb treatment or mixing. `atomic` exports contain masses, pair coefficients and positions only, without charges or bonded topology.
 
 ### GROMACS output *(experimental)*
@@ -255,7 +262,7 @@ LAMMPS data files label each section with a style comment that describes its par
 `write_gromacs()` produces these files in the directory of your choice:
 
 - `{prefix}.gro` - atomic coordinates and box vectors, with standard GRO precision (0.001 nm).
-- `{resname}.itp` - per-species molecule definitions, bonded terms, and explicit 1-4 pairs derived from shortest bond-graph distances.
+- `{resname}.itp` - per-species molecule definitions, bonded terms, and explicit 1-4 pairs derived from shortest bond-graph distances. Each slab or prebuilt layer is one molecule of its tiled slab, named `{resname}_s{i}` when several slab layers share a species name. Atom names are element symbols, as in the `.gro` file.
 - `{prefix}.top` - shared atom types before all molecule includes, OPLS defaults, and consecutive molecule counts matching the GRO coordinate order.
 
 ```python
@@ -299,7 +306,7 @@ See the [Logging guide](logging.md) for details.
 
 ## Validate classical exports
 
-`write_lammps(write_coeff=True)` validates parameters for species present in the assembled system before opening the output file. Missing pair or bonded parameters and nonfinite charges or coefficients raise an error. This distinguishes a chemically valid structure from a parameterized classical model. Explicit zero-valued coefficients are retained. Molecular completeness uses stored chemistry or bonded topology; it does not invent bonded interactions for nonbonded solids or infer universally required improper terms.
+`write_lammps(write_coeff=True)` validates parameters for species present in the assembled system before opening the output file. Missing pair or bonded parameters, including those of unused kept types, and nonfinite charges or coefficients raise an error. This distinguishes a chemically valid structure from a parameterized classical model. Explicit zero-valued coefficients are retained. Molecular completeness uses stored chemistry or bonded topology; it does not invent bonded interactions for nonbonded solids or infer universally required improper terms.
 
 Use `write_lammps("data.lammps", expected_charge=0.0)` when the assembled system must be neutral, or provide a nonzero expected total for an intentionally charged system. The absolute tolerance is `1e-5` elementary charges. Omitting `expected_charge` imposes no neutrality condition. Geometry-only workflows can continue to use `to_ase()`; exports without coefficient blocks do not require complete force-field coefficients.
 

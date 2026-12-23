@@ -98,6 +98,65 @@ co2 = Specie(mol, charges=[-0.3298, 0.6596, -0.3298])
 # ... set atom types, bonds, angles as needed
 ```
 
+Bonds between the end atoms of an angle that are not chemically bonded, such as perchlorate's O-O terms across Cl, go in `extra_bonds=[Bond("O", "O", kr=33.445, r0=2.459)]`. They are written as bonds but are not graph edges, so they add no angles or dihedrals; written as bonds, they also count as bonded for LAMMPS `special_bonds` and GROMACS exclusions.
+
+## How bonds are found
+
+Bonds come from the SMILES, RDKit molecule or data file when there is one. For other inputs, give them as atom index pairs, or let `Specie` detect them from distances:
+
+```python
+co2 = Specie(mol, connectivity=[(0, 1), (0, 2)])  # these bonds only; [] for none
+```
+
+Detection bonds two atoms closer than the sum of their covalent radii plus 0.4 Å; `cutoff` scales the radii. A `UserWarning` names pairs within 0.1 Å of that limit and atoms with too many neighbours, such as hydrogen with two.
+
+Bonds stay fixed when atoms move, whatever their source. After a reactive simulation, call `detect_bonds()` to find them again in the current structure:
+
+```python
+specie.run_aimd(calc=calc, steps=1000)
+specie.detect_bonds()  # warns which bonds formed or broke
+```
+
+This also replaces bonds from SMILES or a data file and drops SMILES bond orders. Atom labels, types and parameters are unchanged.
+
+Metals get no detected bonds. To change that:
+
+| Input | Detected bonds |
+|---|---|
+| default | None to metals |
+| `bonds=[Bond("Pt", "N", kr=..., r0=...)]` | Also Pt-N, but not Pt-Pt |
+| `unbonded_elements=["Au"]` | All except those of Au |
+| `unbonded_elements=[]` | All, metals included |
+
+## Changing types
+
+Atom, bond, angle, dihedral and improper types are immutable. `replace()` returns a changed copy, such as `Bond("O", "H", kr=450, r0=0.9572).replace(kr=500)`. To change a species' types, use its methods, which keep its atoms, interactions and kept type IDs consistent:
+
+```python
+water.update_type(water._btype[0], kr=500)  # only the named parameters change
+water.set_label("O_HH", "O_W")              # or set_label({"O_HH": "O_W", "H_O": "H_W"})
+```
+
+New labels keep the element prefix before `_`, through which interactions declared by element, such as `Bond("O", "H")`, find their atoms.
+
+Atoms that share a label share one set of parameters: `Specie` raises `ValueError` when two atom types with one label, or two interactions over the same labels, have different parameters.
+
+Two types are equal when their class, kept type ID, elements and coefficients match, plus the mass for atom types; labels are not compared. Impropers compare only their first atom's element, so impropers with the same coefficients share a type.
+
+## Reading a LAMMPS data file
+
+```python
+system = Specie(lammps_data="system.data")
+```
+
+The reader accepts `full` and `atomic` atom styles, `lj/cut` or `lj/charmm` pair coefficients, harmonic bonds and angles, OPLS or `multi/harmonic` dihedrals and CVFF impropers, as written by LAMMPS `write_data` or by mdinterface; other styles raise `ValueError`. `lj/charmm` rows load when their 1-4 parameters equal eps and sigma. A `Specie` stores per-type LJ parameters only, so set the mixing rule and 1-4 scaling in the LAMMPS input.
+
+`keep_ids=True`, the default for data files, keeps the file's atom, bond, angle, dihedral and improper type IDs, including types that no atom uses. `SimCell.write_lammps()` writes them unchanged, so an input script that selects `group ... type 10` or `fix shake ... a 16` still applies to the same atoms and angles (see [Output](simcell.md#output)). Molecule IDs are kept too, including all-zero ones: the species' molecules keep their file IDs, other molecules are numbered after the highest kept ID, and tiled copies or a later species whose IDs are taken get new IDs after it, with a warning. Types that share element and parameters, such as two electrodes, stay separate. Kept types are identified by their ID and coefficients, so one file type may cover several element patterns, as wildcard torsions do.
+
+Data files written by mdinterface 1.x leave out angles and dihedrals whose coefficients were all zero. `Specie` adds every bonded three- or four-atom path that has no angle or dihedral row as a zero-coefficient one, with a warning, and these get new types after the kept IDs. `write_lammps(zero_interactions=False)` leaves out angles, dihedrals and impropers whose force constants are zero; this changes the physics only under `special_bonds ... angle yes` or `dihedral yes`. Bonds are always written.
+
+Pass `keep_ids=False` to merge identical types and let `write_lammps()` number them. `parameterize()`, `refine_large_topology()` and `Polymer.refine_junctions()` replace the force field, so they drop kept IDs with a warning.
+
 ## Generating OPLS-AA parameters with LigParGen
 
 For organic molecules, `mdinterface` can call LigParGen to obtain OPLS-AA force-field parameters automatically:

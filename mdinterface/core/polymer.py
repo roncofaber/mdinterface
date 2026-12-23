@@ -60,7 +60,7 @@ class Polymer(Specie):
     -----
     Parameters not listed above (``charges``, ``atom_types``, ``lj``,
     ``cutoff``, ``name``, ``lammps_data``, ``fix_missing``, ``chg_scaling``,
-    ``pbc``, ``ligpargen``, ``tot_charge``) are forwarded to
+    ``pbc``, ``ligpargen``, ``tot_charge``, ``keep_ids``) are forwarded to
     :class:`~mdinterface.core.specie.Specie`.
 
     Examples
@@ -76,7 +76,8 @@ class Polymer(Specie):
                  angles=None, dihedrals=None, impropers=None, lj=None, cutoff=1.0,
                  name=None, lammps_data=None, fix_missing=False, chg_scaling=1.0,
                  pbc=False, ligpargen=False, tot_charge=None, nrep=None,
-                 sequence=None, refine_polymer=False, charge_correction="none", cap_element="H"):
+                 sequence=None, refine_polymer=False, charge_correction="none", cap_element="H",
+                 keep_ids=None):
 
         # initialize polymer stuff
         self._sequence = sequence
@@ -98,7 +99,7 @@ class Polymer(Specie):
                          impropers=impropers, lj=lj, cutoff=cutoff, name=name,
                          lammps_data=lammps_data, fix_missing=fix_missing,
                          chg_scaling=chg_scaling, pbc=pbc, ligpargen=ligpargen,
-                         tot_charge=tot_charge)
+                         tot_charge=tot_charge, keep_ids=keep_ids)
         
         if refine_polymer:
             self.refine_junctions(charge_correction=charge_correction, cap_element=cap_element)
@@ -116,18 +117,17 @@ class Polymer(Specie):
             atoms = monomer.atoms.copy()
             types = []
             for atom_index, sid in enumerate(monomer._sids):
-                atom_type = monomer._stype[monomer._smap[sid]].copy()
-                atom_type.set_label(f"{atom_type.symbol}_M{index}_{atom_index}" if inherit else str(sid))
-                types.append(atom_type)
+                atom_type = monomer._stype[monomer._smap[sid]]
+                types.append(atom_type.replace(label=f"{atom_type.symbol}_M{index}_{atom_index}" if inherit else str(sid)))
             atoms.set_array("stype", np.array(types, dtype=object))
             if inherit:
                 for key, type_key in (("bonds", "_btype"), ("angles", "_atype"),
                                       ("dihedrals", "_dtype"), ("impropers", "_itype")):
                     interactions, type_indices = getattr(monomer, key)
                     for indices, type_index in zip(interactions, type_indices):
-                        parameter = getattr(monomer, type_key)[type_index].copy()
-                        parameter.update(**{f"a{i + 1}": types[atom_index].label for i, atom_index in enumerate(indices)})
-                        inherited[key].append(parameter)
+                        parameter = getattr(monomer, type_key)[type_index]
+                        inherited[key].append(parameter.replace(
+                            **{f"a{i + 1}": types[atom_index].label for i, atom_index in enumerate(indices)}))
             prepared.append(atoms)
         return prepared, inherited
 
@@ -237,6 +237,8 @@ class Polymer(Specie):
 
         # Clean topology first to remove any invalid interactions from polymerization
         self._cleanup_topology()
+        if len(set(self._sids)) < len(self.atoms):
+            self._split_labels()
 
         # get charges and connection elements
         charges = self.charges

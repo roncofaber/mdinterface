@@ -55,41 +55,36 @@ def remap_snippet_topology(original_idxs, sn_atoms, sn_atypes, sn_bonds,
     
     # Update bonds
     for bond in copy.deepcopy(sn_bonds):
-        a1 = remap_ids[bond._a1]
-        a2 = remap_ids[bond._a2]
+        a1 = remap_ids[bond.a1]
+        a2 = remap_ids[bond.a2]
         
         if all([ii in local_idxs for ii in [a1, a2]]):
-            bond.update(a1=a1, a2=a2)
-            sn_bonds_out.append(bond)
+            sn_bonds_out.append(bond.replace(a1=a1, a2=a2))
     
     # Update angles
     for angle in copy.deepcopy(sn_angles):
-        a1 = remap_ids[angle._a1]
-        a2 = remap_ids[angle._a2]
-        a3 = remap_ids[angle._a3]
+        a1 = remap_ids[angle.a1]
+        a2 = remap_ids[angle.a2]
+        a3 = remap_ids[angle.a3]
         if all([ii in local_idxs for ii in [a1, a2, a3]]):
-            angle.update(a1=a1, a2=a2, a3=a3)
-            sn_angles_out.append(angle)
+            sn_angles_out.append(angle.replace(a1=a1, a2=a2, a3=a3))
     
     # Update dihedrals
     for dihedral in copy.deepcopy(sn_dihedrals):
-        a1 = remap_ids[dihedral._a1]
-        a2 = remap_ids[dihedral._a2]
-        a3 = remap_ids[dihedral._a3]
-        a4 = remap_ids[dihedral._a4]
+        a1 = remap_ids[dihedral.a1]
+        a2 = remap_ids[dihedral.a2]
+        a3 = remap_ids[dihedral.a3]
+        a4 = remap_ids[dihedral.a4]
         if all([ii in local_idxs for ii in [a1, a2, a3, a4]]):
-            dihedral.update(a1=a1, a2=a2, a3=a3, a4=a4)
-            sn_dihedrals_out.append(dihedral)
+            sn_dihedrals_out.append(dihedral.replace(a1=a1, a2=a2, a3=a3, a4=a4))
     
     # Update impropers
     for improper in copy.deepcopy(sn_impropers):
-        a1 = remap_ids[improper._a1]
-        a2 = remap_ids[improper._a2]
-        a3 = remap_ids[improper._a3]
-        a4 = remap_ids[improper._a4]
+        a1 = remap_ids[improper.a1]
+        a2 = remap_ids[improper.a2]
+        a3 = remap_ids[improper.a3]
+        a4 = remap_ids[improper.a4]
         if all([ii in local_idxs for ii in [a1, a2, a3, a4]]):
-            # K, d, n = improper.values  # Assuming values consist of K, d, n parameters
-            improper.update(a1=a1, a2=a2, a3=a3, a4=a4)
-            sn_impropers_out.append(improper)
+            sn_impropers_out.append(improper.replace(a1=a1, a2=a2, a3=a3, a4=a4))
         
     return sn_bonds_out, sn_angles_out, sn_dihedrals_out, sn_impropers_out

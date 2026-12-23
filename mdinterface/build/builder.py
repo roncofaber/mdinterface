@@ -12,12 +12,14 @@ import json
 import warnings
 from pathlib import Path
 import tempfile
+import shutil
 from collections import Counter
 from typing import List, Optional, Union, Tuple, Any
 
-from mdinterface.utils.auxiliary import find_smallest_missing, label_to_element
+from mdinterface.utils.auxiliary import find_smallest_missing
 from mdinterface.io.lammpswriter import DATAWriter, write_lammps_coefficients
-from mdinterface.io.gromacswriter import write_gromacs_itp, write_gromacs_top, _prepare_species
+from mdinterface.io.typemap import _TYPE_LISTS, KINDS, build_type_map
+from mdinterface.io.gromacswriter import write_gro, write_gromacs_itp, write_gromacs_top, _prepare_species
 from mdinterface.build.box import make_interface_slab, add_component
 from mdinterface.build.regions import FilledRegion
 from mdinterface.build.solvent import _warn_deprecated_solute_pos
@@ -29,13 +31,22 @@ import ase
 import MDAnalysis as mda
 import numpy as np
 
-from mdinterface.utils.logger import set_verbosity, log_banner, log_header, log_subheader
+from mdinterface.utils import provenance
+from mdinterface.utils.logger import warn_user, set_verbosity, log_banner, log_header, log_subheader
 
-def _get_mdi_version() -> str:
-    """Return the mdinterface version, read at call time to avoid stale metadata."""
-    import sys
-    mdi = sys.modules.get("mdinterface")
-    return getattr(mdi, "__version__", "unknown")
+
+
+def _cell_xy(specie):
+    """The X and Y lattice-vector projections of a species cell, which a prebuilt layer keeps without tiling."""
+    cell = specie.atoms.get_cell()
+    return float(cell[0][0]), float(cell[1][1])
+
+
+def _zero_force(kind, values):
+    """Whether an interaction type contributes no energy: harmonic K, OPLS terms or CVFF K all zero."""
+    if kind == "dihedrals":
+        return all(value in (0, None) for value in values)
+    return values[0] == 0
 
 #%%
 
@@ -137,7 +148,7 @@ class SimCell:
         self._definitions: dict = {}
         self._universe: Optional[mda.Universe] = None
         
-        log_banner(logger, "mdinterface :: SimCell", f"version {_get_mdi_version()}")
+        log_banner(logger, "mdinterface :: SimCell", f"version {provenance.stamp()}")
         logger.info("  >> xysize: %.2f x %.2f Å", xsize, ysize)
 
     # ------------------------------------------------------------------
@@ -159,8 +170,7 @@ class SimCell:
         key = slab_sp._definition_key()
         slab_idx = sum(1 for lay in self._layers if isinstance(lay, SlabCompartment))
         suffix = f"_s{slab_idx}"
-        for atom in slab_sp._stype:
-            atom.set_label(atom.label + suffix)
+        slab_sp.set_label({label: label + suffix for label in slab_sp._smap})
         self._register(slab_sp, keys=[key])
         self._layers.append(SlabCompartment(species=slab_sp, nlayers=nlayers, label="slab"))
         logger.info("  + slab     %s,  %d layer(s)",
@@ -175,8 +185,11 @@ class SimCell:
         :meth:`~mdinterface.core.specie.Specie.update_positions`).  No XY
         tiling is performed; the species cell is used as-is.
 
-        Any pre-processing of the positions (centering, trimming, …) should
-        be done on the species before passing it here.
+        Positions are kept as they are in the species cell; unlike
+        :meth:`add_slab`, the layer is not centered. Read a periodic data
+        file with ``Specie(lammps_data=..., pbc=True)`` to keep its box and
+        positions. Any pre-processing (centering, trimming, …) should be done
+        on the species before passing it here.
 
         Parameters
         ----------
@@ -189,8 +202,7 @@ class SimCell:
         key = slab_sp._definition_key()
         slab_idx = sum(1 for lay in self._layers if isinstance(lay, SlabCompartment))
         suffix = f"_s{slab_idx}"
-        for atom in slab_sp._stype:
-            atom.set_label(atom.label + suffix)
+        slab_sp.set_label({label: label + suffix for label in slab_sp._smap})
         self._register(slab_sp, keys=[key])
         self._layers.append(SlabCompartment(species=slab_sp, nlayers=nlayers, label="prebuilt"))
         logger.info("  + prebuilt %s,  %d layer(s)",
@@ -234,8 +246,10 @@ class SimCell:
             Solute concentration in Molar (alternative to *nsolute*), rounded
             to the nearest molecule count per species. Raises ``ValueError``
             if that count is zero.
-        conmodel : dict, optional
-            Spatially varying concentration model.
+        conmodel : dict or list, optional
+            Concentration profile of each solute, indexed like *solute*, as
+            ``(z_coords, concentration)`` in Å and Molar. One ion is placed
+            each time the cumulative ion count along z grows by one.
         solute_pos : str, optional
             Solute placement strategy:
 
@@ -366,6 +380,8 @@ class SimCell:
             periodic boundary instead. Default is False.
         layered : bool
             Assign distinct molecule indices to each slab layer for LAMMPS.
+            Atomic layers joined by the species' bonds stay one molecule, so a
+            stack of graphene sheets gives one molecule per sheet.
         match_cell : bool or Specie
             Controls XY cell matching:
 
@@ -383,7 +399,8 @@ class SimCell:
             pre-relaxed structure you want to map the topology onto. It must
             hold the same atoms in the same order as the built system: a
             different atom count raises ``ValueError``, and differing element
-            symbols emit a ``UserWarning``.
+            symbols emit a ``UserWarning``. It is stacked along Z and is
+            reoriented with the system by *stack_axis*.
         stack_axis : str, optional
             Axis along which layers are stacked in the output file.
             Assembly always happens along Z; a final coordinate permutation
@@ -410,6 +427,8 @@ class SimCell:
             xsize, ysize, padding, layered, do_match
         )
 
+        if system is None:
+            raise ValueError("The cell has no atoms: add a slab or a filled solvent layer before build().")
         system.dimensions = [xsize, ysize, zdim] + [90, 90, 90]
         res_counts = Counter(res.resname for res in system.residues)
 
@@ -445,6 +464,10 @@ class SimCell:
             logger.info("  >> positions and cell overridden by hijack ase.Atoms")
 
         if stack_axis != "z":
+            xsize, ysize, zdim, *angles = map(float, system.dimensions)
+            if not np.allclose(angles, 90):
+                raise ValueError("stack_axis='x' or 'y' needs an orthogonal cell; the hijack cell has "
+                                 f"angles {angles}.")
             system, xsize, ysize = self._apply_stack_axis(system, xsize, ysize, zdim, stack_axis)
 
         self._universe = system
@@ -459,6 +482,7 @@ class SimCell:
         write_coeff: bool = True,
         metadata: Optional[str] = None,
         expected_charge: Optional[float] = None,
+        zero_interactions: bool = True,
     ) -> None:
         """
         Write a LAMMPS data file (and optional force-field coefficients).
@@ -487,6 +511,13 @@ class SimCell:
             absolute tolerance of 1e-5. Omit for systems with no specified target.
             Nonfinite charges and incomplete coefficients are always rejected
             when writing force-field coefficients.
+        zero_interactions : bool
+            Write angles, dihedrals and impropers whose force constants are
+            all zero. With False they are left out, and only kept types stay
+            declared; this changes the physics only under ``special_bonds ...
+            angle yes`` or ``dihedral yes``. Bonds are always written, since
+            they set the ``special_bonds`` exclusions. Ignored without bonded
+            topology (``atom_style="atomic"`` or ``write_coeff=False``).
 
         """
         if self._universe is None:
@@ -529,17 +560,20 @@ class SimCell:
                 except Exception:
                     pass
 
-        with DATAWriter(filename) as dt:
+        if not zero_interactions and write_coeff and atom_style != "atomic":
+            for kind in ("angles", "dihedrals", "impropers"):
+                zero = {str(t.id) for specie in self._all_species for t in getattr(specie, _TYPE_LISTS[kind])
+                        if _zero_force(kind, t.values)}
+                group = getattr(system.atoms, kind, [])
+                getattr(system, f"delete_{kind}")([item for item in group if str(item.type) in zero])
+
+        bonded = write_coeff and atom_style != "atomic"
+        type_map = build_type_map(self._all_species, system, kinds=KINDS if bonded else ("atoms",))
+
+        with DATAWriter(filename, type_map=type_map) as dt:
             dt.write(system.atoms, atom_style=atom_style)
 
         if write_coeff:
-            sorted_attrs = {
-                "atoms":     self.get_sorted_attribute("atoms"),
-                "bonds":     self.get_sorted_attribute("bonds"),
-                "angles":    self.get_sorted_attribute("angles"),
-                "dihedrals": self.get_sorted_attribute("dihedrals"),
-                "impropers": self.get_sorted_attribute("impropers"),
-            }
             temp_file = None
             try:
                 with tempfile.NamedTemporaryFile(mode="w", prefix=".mdinterface-", suffix=".lammps",
@@ -548,8 +582,9 @@ class SimCell:
                     with open(filename, "r") as ffile:
                         for fl in ffile:
                             if fl.startswith("Atoms"):
-                                write_lammps_coefficients(system, sorted_attrs, fout=tfile)
+                                write_lammps_coefficients(system, type_map, fout=tfile)
                             tfile.write(fl)
+                shutil.copymode(filename, temp_file)
                 temp_file.replace(filename)
             finally:
                 if temp_file is not None:
@@ -558,7 +593,7 @@ class SimCell:
         if metadata is not None:
             from mdinterface.io.structure_metadata import lammps_metadata
 
-            description = lammps_metadata(filename, system, atom_style, _get_mdi_version())
+            description = lammps_metadata(filename, system, atom_style, provenance.version(), type_map)
             Path(metadata).write_text(json.dumps(description, indent=2, allow_nan=False) + "\n")
 
         try:
@@ -613,15 +648,14 @@ class SimCell:
         if self._universe is None:
             raise RuntimeError("Call build() before write_gromacs().")
 
-        species = _prepare_species(self._all_species, self._universe)
+        species, universe = self._gromacs_molecules()
+        species = _prepare_species(species, universe)
 
         import os
         os.makedirs(outdir, exist_ok=True)
 
         log_header(logger, "Output")
-        logger.warning(
-            "write_gromacs is experimental -- verify output before production use."
-        )
+        warn_user("write_gromacs is experimental -- verify output before production use.")
 
         itp_basenames = []
         for sp in species:
@@ -633,14 +667,37 @@ class SimCell:
 
         # -- coordinates (.gro) --------------------------------------------
         gro_file = os.path.join(outdir, f"{prefix}.gro")
-        self._universe.atoms.write(gro_file)
+        write_gro(self._universe.atoms, gro_file)
         logger.info("  >> Coordinates:      %s  (%d atoms)", gro_file, len(self._universe.atoms))
 
         # -- system topology (.top) ----------------------------------------
         top_file = os.path.join(outdir, f"{prefix}.top")
-        write_gromacs_top(self._universe, itp_basenames,
+        write_gromacs_top(universe, itp_basenames,
                           filename=top_file, system_name=system_name, species=species)
         logger.info("  >> System topology:  %s", top_file)
+
+    def _gromacs_molecules(self):
+        """Species and universe for GROMACS: each slab layer is one molecule of its tiled slab."""
+        if getattr(self, "_layer_residues", None) is None:
+            return self._all_species, self._universe
+        layers = [layer for layer, _ in self._layer_residues if isinstance(layer, SlabCompartment)]
+        species = [sp for sp in self._all_species if not any(sp is layer.species for layer in self._layers
+                                                               if isinstance(layer, SlabCompartment))]
+        shared = Counter(layer.species.resname for layer in layers)
+        slab_layers = [layer for layer in self._layers if isinstance(layer, SlabCompartment)]
+        universe = self._universe.copy()
+        resnames = universe.residues.resnames.copy()
+        start = 0
+        for layer, count in self._layer_residues:
+            if isinstance(layer, SlabCompartment):
+                slab = layer._slab.copy()
+                if shared[slab.resname] > 1:
+                    slab.resname = f"{slab.resname}_s{next(i for i, other in enumerate(slab_layers) if other is layer)}"
+                resnames[start:start + count] = slab.resname
+                species.append(slab)
+            start += count
+        universe.residues.resnames = resnames
+        return species, universe
 
     def to_ase(self) -> ase.Atoms:
         """
@@ -661,11 +718,7 @@ class SimCell:
 
         system = self._universe
         positions = system.atoms.positions
-        masses    = system.atoms.masses
-        labels    = system.atoms.types
-
-        symbols = [label_to_element(lab, mas) for lab, mas in zip(labels, masses)]
-        atoms = ase.Atoms(symbols=symbols, positions=positions)
+        atoms = ase.Atoms(symbols=system.atoms.elements, positions=positions)
 
         if system.dimensions is not None:
             atoms.set_cell(system.dimensions)
@@ -714,7 +767,10 @@ class SimCell:
             # Pre-fit through make_interface_slab to get *tiled* dimensions.
             # For a polymer (xrep=yrep=1) this is a no-op; for a crystalline
             # slab it tiles to xysize and returns the correct fitted cell.
-            ref_fitted = make_interface_slab(cell_ref, self._xsize, self._ysize)
+            prebuilt = any(layer.species is cell_ref and layer.label == "prebuilt" for layer in self._layers
+                           if isinstance(layer, SlabCompartment))
+            target = _cell_xy(cell_ref) if prebuilt else (self._xsize, self._ysize)
+            ref_fitted = make_interface_slab(cell_ref, *target)
             if ref_fitted is not None:
                 xsize = np.dot([1, 0, 0], ref_fitted.atoms.cell @ [1, 0, 0])
                 ysize = np.dot([0, 1, 0], ref_fitted.atoms.cell @ [0, 1, 0])
@@ -751,12 +807,15 @@ class SimCell:
         for layer in self._layers:
             if not isinstance(layer, SlabCompartment):
                 continue
-            tslab = make_interface_slab(
-                layer.species, xsize, ysize, layers=layer.nlayers
-            )
+            prebuilt = layer.label == "prebuilt"
+            target = _cell_xy(layer.species) if prebuilt else (xsize, ysize)
+            tslab = make_interface_slab(layer.species, *target, layers=layer.nlayers, center=not prebuilt)
             layer._slab = tslab
             if tslab is None:
                 continue
+            if prebuilt and len(tslab.atoms) != layer.nlayers * len(layer.species.atoms):
+                raise ValueError(f"The prebuilt layer {layer.species.resname} has a sheared XY cell; "
+                                 "give it an orthogonal cell, or tile it with add_slab().")
             xi = np.dot([1, 0, 0], tslab.atoms.cell @ [1, 0, 0])
             yi = np.dot([0, 1, 0], tslab.atoms.cell @ [0, 1, 0])
             zi = np.dot([0, 0, 1], tslab.atoms.cell @ [0, 0, 1])
@@ -800,6 +859,7 @@ class SimCell:
         zdim = 0.0
         first_layer_zdim = 0.0
         n_layers = len(self._layers)
+        self._layer_residues = []
 
         for ii, layer in enumerate(self._layers):
             tag = f"[{ii + 1}/{n_layers}]"
@@ -809,6 +869,9 @@ class SimCell:
                 log_subheader(logger, f"Layer {tag}")
                 logger.info("  >> %s: %s,  %d layer(s)", layer.label, name, layer.nlayers)
                 slab_u = layer.build(xsize, ysize, layered=layered, do_match=do_match)
+                if slab_u is None:
+                    continue
+                self._layer_residues.append((layer, len(slab_u.residues)))
                 zdim_before = zdim
                 system, zdim = add_component(system, slab_u, zdim, padding=padding)
                 sx, sy, sz = slab_u.dimensions[:3]
@@ -832,6 +895,7 @@ class SimCell:
                     logger.info("  >> density: %.2f g/cm³", layer.density)
                 solv_box = layer.build(xsize, ysize)
                 if solv_box is not None:
+                    self._layer_residues.append((layer, len(solv_box.residues)))
                     zdim_before = zdim
                     system, zdim = add_component(system, solv_box, zdim, padding=padding)
                     layer_zdim = zdim - zdim_before
@@ -848,7 +912,8 @@ class SimCell:
                     _log_layer_result(len(solv_box.atoms), (svx, svy, svz),
                                       zdim, layer_zdim)
                 else:
-                    logger.warning("  >> empty; check packmol.log")
+                    warn_user(f"Solvent layer {ii + 1} ({solv_names}) holds no molecules and adds no thickness; "
+                              "use add_vacuum() for an empty gap.")
                     system, zdim = add_component(system, solv_box, zdim, padding=padding)
 
             elif isinstance(layer, VacuumCompartment):
@@ -917,11 +982,10 @@ class SimCell:
             x_spread = (max(xs) - min(xs)) / xsize
             y_spread = (max(ys) - min(ys)) / ysize
             if x_spread > threshold or y_spread > threshold:
-                logger.warning(
+                warn_user(
                     "Slab XY dimensions are inconsistent: "
-                    "x range [%.2f – %.2f Å], y range [%.2f – %.2f Å]. "
-                    "Consider using match_cell=True in build().",
-                    min(xs), max(xs), min(ys), max(ys),
+                    f"x range [{min(xs):.2f} – {max(xs):.2f} Å], y range [{min(ys):.2f} – {max(ys):.2f} Å]. "
+                    "Consider using match_cell=True in build()."
                 )
 
         # Check against original requested xysize.
@@ -929,11 +993,10 @@ class SimCell:
         dx = abs(xsize - req_x) / req_x
         dy = abs(ysize - req_y) / req_y
         if dx > threshold or dy > threshold:
-            logger.warning(
-                "Actual cell size (%.2f × %.2f Å) differs from requested "
-                "(%.2f × %.2f Å) by %.1f%% / %.1f%%. "
-                "The slab periodicity determines the final XY size.",
-                xsize, ysize, req_x, req_y, dx * 100, dy * 100,
+            warn_user(
+                f"Actual cell size ({xsize:.2f} × {ysize:.2f} Å) differs from requested "
+                f"({req_x:.2f} × {req_y:.2f} Å) by {dx * 100:.1f}% / {dy * 100:.1f}%. "
+                "The slab periodicity determines the final XY size."
             )
 
     @staticmethod
@@ -948,20 +1011,21 @@ class SimCell:
         Permute atomic coordinates so that the stacking direction is *stack_axis*.
 
         Assembly always builds along Z.  This method applies a lossless
-        coordinate permutation and updates the cell dimensions accordingly:
+        rotation, which keeps the handedness of chiral molecules, and updates
+        the cell dimensions accordingly:
 
-        - ``"x"`` : (x, y, z) → (z, y, x)  |  cell [zdim, ysize, xsize]
-        - ``"y"`` : (x, y, z) → (x, z, y)  |  cell [xsize, zdim, ysize]
+        - ``"x"`` : (x, y, z) → (z, y, xsize - x)  |  cell [zdim, ysize, xsize]
+        - ``"y"`` : (x, y, z) → (x, z, ysize - y)  |  cell [xsize, zdim, ysize]
 
         Returns the updated (system, new_xsize, new_ysize).
         """
         pos = system.atoms.positions
         if stack_axis == "x":
-            system.atoms.positions = pos[:, [2, 1, 0]]
+            system.atoms.positions = np.column_stack([pos[:, 2], pos[:, 1], xsize - pos[:, 0]])
             system.dimensions = [zdim, ysize, xsize, 90, 90, 90]
             new_xsize, new_ysize = zdim, ysize
         else:  # "y"
-            system.atoms.positions = pos[:, [0, 2, 1]]
+            system.atoms.positions = np.column_stack([pos[:, 0], pos[:, 2], ysize - pos[:, 1]])
             system.dimensions = [xsize, zdim, ysize, 90, 90, 90]
             new_xsize, new_ysize = xsize, zdim
         logger.info("  >> axis permuted Z -> %s", stack_axis.upper())
@@ -1022,7 +1086,7 @@ class SimCell:
                         nitems[attribute].append(attr.id)
                     else:
                         idx = find_smallest_missing(nitems[attribute], start=1)
-                        attr.set_id(idx)
+                        attr._assign(id=idx)
                         nitems[attribute].append(attr.id)
 
         # Sort atom types alphabetically by extended label.
@@ -1034,29 +1098,10 @@ class SimCell:
         for specie in self._all_species:
             for stype in specie._stype:
                 idx = np.argwhere(stype.extended_label == np.array(atom_types))[0][0]
-                stype.set_id(idx + 1)
+                stype._assign(id=idx + 1)
 
         logger.debug(
             "  >> %d species,  %d atom types,  %d bond,  %d angle,  %d dihedral,  %d improper",
             n_species, len(atom_types), len(nitems["_btype"]),
             len(nitems["_atype"]), len(nitems["_dtype"]), len(nitems["_itype"]),
         )
-
-    def get_sorted_attribute(self, attribute: str) -> list:
-        attr_map = {
-            "bonds":     "_btype",
-            "angles":    "_atype",
-            "dihedrals": "_dtype",
-            "impropers": "_itype",
-            "atoms":     "_stype",
-        }
-        key = attr_map.get(attribute.lower(), attribute)
-
-        indexes = []
-        attributes = []
-        for specie in self._all_species:
-            for attr in specie.__getattribute__(key):
-                indexes.append(attr.id)
-                attributes.append(attr)
-
-        return [attributes[ii] for ii in np.argsort(indexes)]

@@ -27,12 +27,18 @@ class TestRunLigParGenFailures:
         monkeypatch.setattr("mdinterface.externals.ligpargen.shutil.which", lambda name: f"/usr/bin/{name}")
         monkeypatch.setattr("mdinterface.config.load_config", lambda: None)
         monkeypatch.delenv("BOSSdir", raising=False)
+        monkeypatch.delenv("BOSS_CONTAINER", raising=False)
         monkeypatch.setenv("MDINT_CONFIG_DIR", str(tmp_path))
 
         with pytest.raises(LigParGenError, match="BOSSdir is not configured") as error:
             run_ligpargen(Atoms("NH3"))
 
         assert str(tmp_path / "config.ini") in str(error.value)
+        assert "BOSS_CONTAINER" not in str(error.value)
+
+        monkeypatch.setenv("BOSS_CONTAINER", "/path/to/boss.sif")
+        with pytest.raises(LigParGenError, match="BOSS_CONTAINER key is no longer read"):
+            run_ligpargen(Atoms("NH3"))
 
     def test_missing_openbabel_raises_actionable_error(self, monkeypatch):
         monkeypatch.setattr(
@@ -108,3 +114,21 @@ def test_rdkit_input_preserves_formal_charge_and_bonds(tmp_path, monkeypatch):
     monkeypatch.setattr('mdinterface.externals.ligpargen.subprocess.run', inspect_input)
     with pytest.raises(LigParGenError, match='return code: 17'):
         run_ligpargen(specie.atoms)
+
+
+def test_output_type_numbers_are_not_kept_as_source_ids(monkeypatch, tmp_path):
+    from mdinterface.io.read import read_lammps_data_file
+    data = Path(__file__).parent / "data" / "lammps" / "keep_ids.data"
+    workdir = tmp_path / "ligpargen"
+    workdir.mkdir()
+    monkeypatch.setenv("BOSSdir", "boss-container:latest")
+    monkeypatch.setattr("mdinterface.externals.ligpargen.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("mdinterface.externals.ligpargen.tempfile.mkdtemp", lambda prefix: str(workdir))
+
+    def write_output(*args, **kwargs):
+        (workdir / "ligpargen.lammps.lmp").write_text(data.read_text())
+        return subprocess.CompletedProcess(args[0], 0, stdout="", stderr="")
+
+    monkeypatch.setattr("mdinterface.externals.ligpargen.subprocess.run", write_output)
+    _, *items = run_ligpargen(read_lammps_data_file(data)[0])
+    assert all(item.source_id is None for group in items for item in group)

@@ -16,8 +16,10 @@ import ase.build
 from ase.data import vdw_radii
 from ase.data.colors import jmol_colors
 import MDAnalysis as mda
+from MDAnalysis.core.topologyattrs import AtomAttr
 from rdkit import Chem
 from mdinterface.core.chemistry import (
+    _MOLECULE_KEY,
     atoms_from_molecule, stored_molecule, perceive_molecule,
     graph_from_molecule, store_molecule,
 )
@@ -25,14 +27,15 @@ from mdinterface.core.chemistry import (
 logger = logging.getLogger(__name__)
 
 import mdinterface.utils.map as pmap
-from mdinterface.core.topology import Atom
+from mdinterface.core.topology import Atom, Improper
 from mdinterface.io.read import read_lammps_data_file
 from mdinterface.utils.auxiliary import as_list, find_smallest_missing, round_list_to_sum
+from mdinterface.utils.logger import warn_user
 from mdinterface.utils.rings import find_rings, get_rings_containing_atoms
 from mdinterface.externals import run_ligpargen, run_OBChargeModel, calculate_RESP_charges,\
     relax_structure, run_aimd
     
-from mdinterface.utils.graphs import molecule_to_graph, find_unique_paths_of_length,\
+from mdinterface.utils.graphs import METALS, molecule_to_graph, find_unique_paths_of_length,\
     find_improper_idxs,find_relevant_distances, find_atom_types
 
 import copy
@@ -40,6 +43,13 @@ import numpy as np
 import networkx as nx
 
 #%%
+
+class SourceMolIDs(AtomAttr):
+    """Molecule IDs from a data file read with ``keep_ids``: -1 for atoms without one, -2 and below for tiled copies."""
+    attrname = "source_molids"
+    singular = "source_molid"
+    dtype = int
+
 
 class Specie(object):
     """
@@ -76,12 +86,26 @@ class Specie(object):
         Dihedral interaction definitions.
     impropers : Improper or list of Improper, optional
         Improper dihedral definitions.
+    extra_bonds : Bond or list of Bond, optional
+        Bonds between the end atoms of an angle (1-3 pairs, such as O-O
+        across Cl in perchlorate), matched by label like ``bonds``. They are
+        written as bonds but are not graph edges, so they add no angles or
+        dihedrals.
     lj : dict, optional
         Lennard-Jones parameters keyed by element symbol:
         ``{element: [epsilon (kcal/mol), sigma (Å)]}``.
     cutoff : float, default 1.0
-        Scale factor applied to covalent radii when building the bond graph.
-        Increase slightly for flexible molecules with long bonds.
+        Scale factor of the covalent radii in bond detection, which bonds
+        atoms closer than the sum of their radii plus 0.4 Å. Not used when
+        the bonds come from SMILES, RDKit, a data file or *connectivity*.
+    unbonded_elements : str or list of str, optional
+        Elements that get no detected bonds, except to elements they share a
+        ``bonds`` entry with. Defaults to all metals; ``[]`` detects bonds
+        between all elements.
+    connectivity : list of (int, int), optional
+        Bonded atom index pairs, which replace bond detection. ``[]`` means
+        no bonds. Cannot be combined with ``smiles``, an RDKit molecule or
+        ``lammps_data``.
     name : str, optional
         Residue name identifying this species in assembled systems and
         exported files. Defaults to the chemical formula. Distinct species
@@ -106,8 +130,12 @@ class Specie(object):
         Remove the Z-coordinate component from atom positions.
     calc : ase.Calculator, optional
         ASE calculator to attach to the ``ase.Atoms`` object.
-    keep_ids : bool, default False
-        Preserve atom IDs as read from the input rather than re-indexing.
+    keep_ids : bool, optional
+        Keep the data file's atom, bond, angle, dihedral and improper type IDs,
+        including types no atom uses, so :meth:`SimCell.write_lammps` writes
+        them unchanged. ``False`` merges types with identical elements and
+        parameters. Defaults to ``True`` for ``lammps_data`` and ``False``
+        otherwise. Re-parameterization drops kept IDs.
     smiles : str, optional
         Explicit SMILES input, including formal charges and stereochemistry.
         Cannot be combined with ``atoms`` or ``lammps_data``. Hydrogens and
@@ -140,10 +168,17 @@ class Specie(object):
                  angles=None, dihedrals=None, impropers=None, lj=None, cutoff=1.0,
                  name=None, lammps_data=None, fix_missing=False, chg_scaling=1.0,
                  pbc=False, ligpargen=False, tot_charge=None, prune_z=False,
-                 calc=None, keep_ids=False, smiles=None, seed=0):
+                 calc=None, keep_ids=None, smiles=None, seed=0, extra_bonds=None,
+                 unbonded_elements=None, connectivity=None):
 
         # store int. variables
         self.cutoff = cutoff
+        self._unbonded = METALS if unbonded_elements is None else frozenset(as_list(unbonded_elements))
+        unknown = sorted(self._unbonded - set(ase.data.chemical_symbols[1:]))
+        if unknown:
+            raise ValueError(f"unbonded_elements contains unknown element symbols: {unknown}.")
+        self._bonded_pairs = {frozenset(label.split("_")[0] for label in bond.symbols)
+                              for bond in ([] if bonds is None else as_list(bonds))}
         if smiles is not None:
             if atoms is not None or lammps_data is not None:
                 raise ValueError("smiles cannot be combined with atoms or lammps_data.")
@@ -157,8 +192,18 @@ class Specie(object):
             atoms = atoms_from_molecule(atoms, seed=seed)
         
         # if file provided, read it
+        if keep_ids is None:
+            keep_ids = lammps_data is not None
         if lammps_data is not None:
-            atoms, atom_types, bonds, angles, dihedrals, impropers = read_lammps_data_file(lammps_data)
+            atoms, atom_types, bonds, angles, dihedrals, impropers = read_lammps_data_file(lammps_data, pbc=pbc)
+            declared_dihedrals = atoms.info.get("mdinterface_types", {}).get("dihedrals", {}).values()
+            zero_angles = pmap.zero_angles(bonds, angles)
+            zero_dihedrals = pmap.zero_dihedrals(bonds, dihedrals, declared_dihedrals)
+            if zero_angles or zero_dihedrals:
+                warn_user(f"{lammps_data}: added {len(zero_angles)} angles and {len(zero_dihedrals)} dihedrals that the "
+                          "data file leaves out, with zero coefficients; write_lammps(zero_interactions=False) leaves "
+                          "out all-zero interactions.")
+                angles, dihedrals = angles + zero_angles, dihedrals + zero_dihedrals
         else:
             # read/update atoms atoms
             atoms, atom_types_tmp = self._read_atoms(atoms, charges,
@@ -167,6 +212,10 @@ class Specie(object):
                 atom_types = atom_types_tmp
         
         chemical_mol = stored_molecule(atoms)
+        if connectivity is not None:
+            if chemical_mol is not None or lammps_data is not None:
+                raise ValueError("connectivity cannot be combined with smiles, an RDKit molecule or lammps_data.")
+            self._store_connectivity(atoms, connectivity)
         if chemical_mol is not None and tot_charge is not None:
             if Chem.GetFormalCharge(chemical_mol) != tot_charge:
                 raise ValueError("tot_charge conflicts with the SMILES/RDKit formal charge.")
@@ -182,8 +231,13 @@ class Specie(object):
             name = atoms.get_chemical_formula()
         self.resname = name
         
+        declared = atoms.info.get("mdinterface_types") if keep_ids else None
+        self._old_extra_bonds = [bond.copy() if keep_ids else bond.replace(source_id=None)
+                                 for bond in ([] if extra_bonds is None else as_list(extra_bonds))]
+
         # set up atoms and generate graph of specie
-        self.set_atoms(atoms, cutoff, prune_z=prune_z)
+        self.set_atoms(atoms, cutoff, prune_z=prune_z, warn=True)
+        self.atoms.info.pop("mdinterface_types", None)
         
         # read atom_types from LJ
         if atom_types is None:
@@ -191,7 +245,7 @@ class Specie(object):
             
         # set up internal topology attributes
         self._setup_topology(atom_types, bonds, angles, dihedrals, impropers,
-                             keep_ids=keep_ids)
+                             keep_ids=keep_ids, declared=declared)
         
         if fix_missing:
             self._fix_missing_interactions()
@@ -347,8 +401,24 @@ class Specie(object):
     
     @property
     def bonds(self):
-        if not self._bmap: return [[], []]
-        return self._find_interactions(1, self._bmap)
+        bonds = self._find_interactions(1, self._bmap) if self._bmap else [[], []]
+        if self._xmap:
+            pairs, types = self._find_extra_bonds()
+            bonds = [bonds[0] + pairs, bonds[1] + types]
+        return bonds
+
+    def _find_extra_bonds(self):
+        found = {}
+        for i, _, k in find_unique_paths_of_length(self.graph, 2):
+            if self.graph.has_edge(i, k):
+                continue
+            labels = (self._sids[i], self._sids[k])
+            symbols = tuple(label.split("_")[0] for label in labels)
+            for key, pair in ((labels, [i, k]), (labels[::-1], [k, i]), (symbols, [i, k]), (symbols[::-1], [k, i])):
+                if key in self._xmap:
+                    found.setdefault(frozenset((i, k)), (pair, self._xmap[key]))
+                    break
+        return [pair for pair, _ in found.values()], [index for _, index in found.values()]
     
     @property
     def angles(self):
@@ -376,12 +446,123 @@ class Specie(object):
     def copy(self):
         return copy.deepcopy(self)
 
+    def update_type(self, old, **changes):
+        """
+        Change parameters of one of this species' types.
+
+        Every interaction of ``old``'s type takes the new parameters and keeps
+        its own atom labels; rename labels with :meth:`set_label`.
+
+        Parameters
+        ----------
+        old : Atom, Bond, Angle, Dihedral or Improper
+            The type to change, as held by this species (``_stype``, ``_btype``, ...).
+        **changes
+            Fields to change, such as ``eps=0.2`` or ``kr=500``.
+
+        Returns
+        -------
+        Topology
+            The new type, now held by this species.
+
+        Raises
+        ------
+        ValueError
+            If ``old`` is not one of this species' types.
+        TypeError
+            If a field is unknown or is a label.
+        """
+        labels = {"label", "a1", "a2", "a3", "a4"} & changes.keys()
+        if labels:
+            raise TypeError(f"update_type() does not change labels ({', '.join(sorted(labels))}): use set_label().")
+        new = old.replace(**changes)
+        if any(atom is old for atom in self._stype):
+            self._stype = [new if atom is old else atom for atom in self._stype]
+            self._swap_kept_type(old, new)
+            self._update_topology_indexing()
+            return new
+        for kind, name in zip("badi", ("bonds", "angles", "dihedrals", "impropers")):
+            types = getattr(self, f"_{kind}type")
+            index = next((i for i, item in enumerate(types) if item is old), None)
+            if index is None:
+                continue
+            ids = getattr(self, f"_{kind}ids")
+            items = getattr(self, f"_old_{name}")
+            changed = [i for i in range(len(items)) if ids[i] == index]
+            setattr(self, f"_old_{name}", [item.replace(**changes) if i in changed else item
+                                            for i, item in enumerate(items)])
+            extra = [item for item in self._old_extra_bonds if kind == "b" and self._xmap[item.symbols] == index]
+            if extra:
+                self._old_extra_bonds = [item.replace(**changes) if item in extra else item
+                                         for item in self._old_extra_bonds]
+            self._swap_kept_type(old, new)
+            self._update_topology_mappings()
+            position = getattr(self, f"_{kind}ids")[changed[0]] if changed else self._xmap[extra[0].symbols]
+            return getattr(self, f"_{kind}type")[position]
+        raise ValueError(f"{old!r} is not one of the types of {self.resname}.")
+
+    def _swap_kept_type(self, old, new):
+        for table in self._kept_types.values():
+            for key, kept in table.items():
+                if kept is old:
+                    table[key] = new
+
+    def set_label(self, old, new=None):
+        """
+        Rename atom-type labels in the atoms, the types and every interaction.
+
+        Parameters
+        ----------
+        old : str or dict
+            The label to rename, or a ``{old: new}`` mapping.
+        new : str, optional
+            The new label, when ``old`` is a label.
+
+        Raises
+        ------
+        ValueError
+            If a label is unknown, two labels would collide, or a new label
+            changes the element prefix before ``_``.
+        """
+        mapping = dict(old) if isinstance(old, dict) else {old: new}
+        unknown = sorted(set(mapping) - set(self._smap))
+        if unknown:
+            raise ValueError(f"{self.resname} has no atom label {', '.join(map(str, unknown))}.")
+        prefix = sorted(old for old, new in mapping.items() if str(new).split("_")[0] != old.split("_")[0])
+        if prefix:
+            raise ValueError(f"New labels must keep the element prefix before '_' of {', '.join(prefix)}: "
+                             "interactions declared by element match through it.")
+
+        def rename(label):
+            return mapping.get(label, label)
+
+        if len({rename(label) for label in self._smap}) < len(self._smap):
+            raise ValueError(f"Renaming {mapping} would make labels of {self.resname} collide.")
+
+        def relabel(item):
+            if isinstance(item, Atom):
+                return item.replace(label=rename(item.label)) if item.label in mapping else item
+            if not mapping.keys() & set(item.symbols):
+                return item
+            return item.replace(**{f"a{i + 1}": rename(label) for i, label in enumerate(item.symbols)})
+
+        swapped = {id(atom): relabel(atom) for atom in self._stype}
+        self._stype = [swapped[id(atom)] for atom in self._stype]
+        self._kept_types = {kind: {key: swapped[id(kept)] if id(kept) in swapped else relabel(kept)
+                                   for key, kept in table.items()}
+                            for kind, table in self._kept_types.items()}
+        for name in ("bonds", "angles", "dihedrals", "impropers", "extra_bonds"):
+            setattr(self, f"_old_{name}", [relabel(item) for item in getattr(self, f"_old_{name}")])
+        self._sids = np.array([rename(label) for label in self._sids])
+        self._smap = {rename(label): index for label, index in self._smap.items()}
+        self._update_topology_mappings()
+
     def _definition_key(self):
         """Return a comparable description of this species, excluding coordinates."""
         labels, indices = self.get_atom_types(return_index=True)
         atoms = tuple(
             (str(label), int(number), float(mass), float(charge),
-             self._stype[index].eps, self._stype[index].sig)
+             self._stype[index].eps, self._stype[index].sig, self._stype[index].source_id)
             for label, index, number, mass, charge in zip(
                 labels, indices, self.atoms.numbers, self.atoms.get_masses(), self.charges)
         )
@@ -392,7 +573,7 @@ class Specie(object):
             members, types = getattr(self, name)
             parameters = getattr(self, key)
             interactions.append(tuple(
-                (tuple(int(i) for i in ids), tuple(parameters[tid].values))
+                (tuple(int(i) for i in ids), tuple(parameters[tid].values), parameters[tid].source_id)
                 for ids, tid in zip(members, types)
             ))
         return atoms, edges, tuple(interactions)
@@ -445,23 +626,31 @@ class Specie(object):
         return atoms, stype
     
     def _setup_topology(self, atoms, bonds, angles, dihedrals, impropers,
-                        keep_ids=False):
+                        keep_ids=False, declared=None):
         """
-        Setup topology from scratch - this is run in the beginning
+        Set up the topology from per-atom types and per-interaction items.
+
+        With ``keep_ids``, items keep their ``source_id`` and ``declared`` (one
+        type per file type ID and kind) becomes ``_kept_types``; otherwise
+        source IDs are cleared and identical types merge.
         """
-        
-        # define atoms
-        atoms_list, atom_map, atom_ids = pmap.map_atoms(as_list(atoms), keep_ids=keep_ids)
-        
-        self._stype = atoms_list
-        self._smap = atom_map
-        self._sids = atom_ids
-        
-        # initialize topology values
-        self._old_bonds = copy.deepcopy(as_list(bonds))
-        self._old_angles = copy.deepcopy(as_list(angles))
-        self._old_dihedrals = copy.deepcopy(as_list(dihedrals))
-        self._old_impropers = copy.deepcopy(as_list(impropers))
+        atoms, bonds, angles, dihedrals, impropers, declared = copy.deepcopy(
+            ([*as_list(atoms)], [*as_list(bonds)], [*as_list(angles)], [*as_list(dihedrals)],
+             [*as_list(impropers)], declared or {}))
+        if not keep_ids:
+            declared = {}
+            atoms, bonds, angles, dihedrals, impropers = (
+                [item.replace(source_id=None) for item in items] for items in (atoms, bonds, angles, dihedrals, impropers))
+        self._kept_types = declared
+
+        self._stype, index = pmap.map_types(atoms, declared.get("atoms"))
+        self._smap = pmap.index_by_label(atoms, index)
+        self._sids = np.array([atom.label for atom in atoms])
+
+        self._old_bonds = bonds
+        self._old_angles = angles
+        self._old_dihedrals = dihedrals
+        self._old_impropers = impropers
         
         # map list of inputs
         self._update_topology_mappings()
@@ -472,26 +661,15 @@ class Specie(object):
         """
         Update topology mappings.
         """
-        # Remap topology lists
-        bonds_list, bond_map, bond_ids = pmap.map_bonds(self._old_bonds)
-        angles_list, angle_map, angle_ids = pmap.map_angles(self._old_angles)
-        dihedrals_list, dihedral_map, dihedral_ids = pmap.map_dihedrals(self._old_dihedrals)
-        impropers_list, improper_map, improper_ids = pmap.map_impropers(self._old_impropers)
-
-        self._btype = bonds_list
-        self._atype = angles_list
-        self._dtype = dihedrals_list
-        self._itype = impropers_list
-
-        self._bmap = bond_map
-        self._amap = angle_map
-        self._dmap = dihedral_map
-        self._imap = improper_map
-
-        self._bids = bond_ids
-        self._aids = angle_ids
-        self._dids = dihedral_ids
-        self._iids = improper_ids
+        extra = self._old_extra_bonds
+        for kind, name in zip("badi", ("bonds", "angles", "dihedrals", "impropers")):
+            items = getattr(self, f"_old_{name}")
+            types, index = pmap.map_types(items + extra if kind == "b" else items, self._kept_types.get(name))
+            setattr(self, f"_{kind}type", types)
+            setattr(self, f"_{kind}map", pmap.index_by_label(items, index))
+            setattr(self, f"_{kind}ids", np.array(index[:len(items)]))
+            if kind == "b":
+                self._xmap = pmap.index_by_label(extra, index[len(items):])
 
         # Update topology to ensure consistency
         self._update_topology_indexing()
@@ -501,14 +679,17 @@ class Specie(object):
     def _update_topology_indexing(self):
         formula = self.atoms.get_chemical_formula()
         
+        for declared in getattr(self, "_kept_types", {}).values():
+            for attr in declared.values():
+                attr._assign(formula=formula, resname=self.resname)
+
         for attributes in ["_btype", "_atype", "_dtype", "_itype", "_stype"]:
             attr_type = []
             for attr in self.__getattribute__(attributes):
-                attr.set_formula(formula)
-                attr.set_resname(self.resname)
+                attr._assign(formula=formula, resname=self.resname)
                 if attr.id is None or attr.id in attr_type:
                     idx = find_smallest_missing(attr_type, start=1)
-                    attr.set_id(idx)
+                    attr._assign(id=idx)
                 else:
                     idx = attr.id
                 attr_type.append(idx)
@@ -541,99 +722,45 @@ class Specie(object):
                 (idx for idx, a in enumerate(self._stype) if a == new_atom),
                 None)
             if existing_idx is None:
-                added = copy.deepcopy(new_atom)
-                added.set_label(atom_label)
-                self._stype.append(added)
+                self._stype.append(new_atom.replace(label=atom_label))
                 existing_idx = len(self._stype) - 1
             self._smap[atom_label] = existing_idx
 
     def _add_to_topology(self, bonds=None, angles=None, dihedrals=None, impropers=None):
-        if bonds is None:
-            bonds = []
-        if angles is None:
-            angles = []
-        if dihedrals is None:
-            dihedrals = []
-        if impropers is None:
-            impropers = []
+        """Add interactions, replacing those already stored over the same atoms."""
+        def atoms_of(item):
+            if isinstance(item, Improper):
+                return {frozenset(item.symbols)}
+            return {item.symbols, item.symbols[::-1]}
 
-        # check for uniqueness
-        new_bonds = []
-        new_angles = []
-        new_dihedrals = []
-        new_impropers = []
-        for bond in copy.deepcopy(bonds):
-            if not any(bond.__eq_strict__(bb) for bb in self._old_bonds):
-                new_bonds.append(bond)
-        
-        for angle in copy.deepcopy(angles):
-            if not any(angle.__eq_strict__(aa) for aa in self._old_angles):
-                new_angles.append(angle)
-                
-        for dihedral in copy.deepcopy(dihedrals):
-            if not any(dihedral.__eq_strict__(dd) for dd in self._old_dihedrals):
-                new_dihedrals.append(dihedral)
-                
-        for improper in copy.deepcopy(impropers):
-            if not any(improper.__eq_strict__(ii) for ii in self._old_impropers):
-                new_impropers.append(improper)
-        
-        # add to topology
-        self._old_bonds     += new_bonds
-        self._old_angles    += new_angles
-        self._old_dihedrals += new_dihedrals
-        self._old_impropers += new_impropers
-        
-        # update topology mapping
+        for name, items in (("bonds", bonds), ("angles", angles), ("dihedrals", dihedrals), ("impropers", impropers)):
+            items = [*as_list(items)] if items is not None else []
+            covered = set().union(*map(atoms_of, items))
+            setattr(self, f"_old_{name}",
+                    [old for old in getattr(self, f"_old_{name}") if not atoms_of(old) & covered] + items)
         self._update_topology_mappings()
-        
-        return
-    
+
+    def _split_labels(self):
+        """Give every atom its own label and every interaction its own item, keeping all parameters."""
+        labels = [f"{sid}_{index}" for index, sid in enumerate(self._sids)]
+
+        def instances(found, types):
+            return [types[t].replace(**{f"a{k + 1}": labels[i] for k, i in enumerate(ids)}) for ids, t in zip(*found)]
+
+        atoms = [self._stype[self._smap[sid]].replace(label=label) for sid, label in zip(self._sids, labels)]
+        regular = self._find_interactions(1, self._bmap) if self._bmap else [[], []]
+        extra = self._find_extra_bonds() if self._xmap else [[], []]
+        self._old_extra_bonds = instances(extra, self._btype)
+        self._setup_topology(atoms, instances(regular, self._btype), instances(self.angles, self._atype),
+                             instances(self.dihedrals, self._dtype), instances(self.impropers, self._itype))
+
     def _cleanup_topology(self):
-        """
-        Remove topology interactions that reference deleted atoms.
-
-        This method should be called after atoms are deleted from the system
-        to ensure topology consistency.
-
-        Parameters:
-        deleted_atom_ids (list): List of atom IDs (from self._sids) that were deleted
-        """
-        
-        atom_ids = self._sids
-
-        # Clean bonds
-        valid_bonds = []
-        for bond in self._old_bonds:
-            if all(sim in atom_ids for sim in bond.symbols):
-                valid_bonds.append(bond)
-        self._old_bonds = valid_bonds
-
-        # Clean angles
-        valid_angles = []
-        for angle in self._old_angles:
-            if all(sim in atom_ids for sim in angle.symbols):
-                valid_angles.append(angle)
-        self._old_angles = valid_angles
-
-        # Clean dihedrals
-        valid_dihedrals = []
-        for dihedral in self._old_dihedrals:
-            if all(sim in atom_ids for sim in dihedral.symbols):
-                valid_dihedrals.append(dihedral)
-        self._old_dihedrals = valid_dihedrals
-
-        # Clean impropers
-        valid_impropers = []
-        for improper in self._old_impropers:
-            if all(sim in atom_ids for sim in improper.symbols):
-                valid_impropers.append(improper)
-        self._old_impropers = valid_impropers
-
-        # Update topology mappings
+        """Drop interactions whose labels, elements or wildcards match none of the remaining atoms."""
+        known = {"x", *self._sids, *(sid.split("_")[0] for sid in self._sids)}
+        for name in ("bonds", "angles", "dihedrals", "impropers"):
+            items = getattr(self, f"_old_{name}")
+            setattr(self, f"_old_{name}", [item for item in items if known.issuperset(item.symbols)])
         self._update_topology_mappings()
-
-        return
 
     def _fix_missing_interactions(self):
         
@@ -680,10 +807,24 @@ class Specie(object):
         
         return
     
-    def set_atoms(self, atoms, cutoff=1.0, prune_z=False):
+    @staticmethod
+    def _store_connectivity(atoms, connectivity):
+        pairs = np.array(connectivity, dtype=int).reshape(-1, 2)
+        if np.any(pairs < 0) or np.any(pairs >= len(atoms)) or np.any(pairs[:, 0] == pairs[:, 1]):
+            raise ValueError(f"connectivity needs pairs of different atom indices from 0 to {len(atoms) - 1}.")
+        atoms.info["mdinterface_bonds"] = [tuple(pair) for pair in pairs.tolist()]
+        atoms.set_array("topology_atom_id", np.arange(len(atoms), dtype=int))
+
+    def set_atoms(self, atoms, cutoff=1.0, prune_z=False, warn=False):
+        self._place_atoms(atoms, prune_z=prune_z)
+        self._set_graph(self._atoms, cutoff, warn=warn)
+
+    def _place_atoms(self, atoms, prune_z=False):
         
         # make sure no mess
+        calc = atoms.calc
         atoms = atoms.copy()
+        atoms.calc = calc
         
         if prune_z:
             zmin = atoms.get_positions(wrap=True)[:,2].min()
@@ -696,6 +837,11 @@ class Specie(object):
             atoms.set_center_of_mass([0,0,0])
         
         self._atoms = atoms
+
+    def _set_graph(self, reference, cutoff, warn=False):
+        """Set the bond graph from the stored bonds, or detect it from the coordinates of *reference*."""
+        atoms = self._atoms
+        self._bond_reference = None
         mol = stored_molecule(atoms)
         if mol is not None:
             self._graph = graph_from_molecule(mol)
@@ -708,9 +854,36 @@ class Specie(object):
             self._graph.add_nodes_from((i, {"element": symbol}) for i, symbol in enumerate(atoms.get_chemical_symbols()))
             self._graph.add_edges_from((index[a], index[b]) for a, b in atoms.info["mdinterface_bonds"] if a in index and b in index)
         else:
-            self._graph = molecule_to_graph(atoms, cutoff_scale=cutoff)
+            self._graph = molecule_to_graph(reference, cutoff_scale=cutoff, unbonded=self._unbonded,
+                                            bonded_pairs=self._bonded_pairs, warn=warn)
+            # repeat() detects bonds on this structure, so they do not depend on later moves
+            self._bond_reference = reference.copy()
 
-        return
+    def detect_bonds(self):
+        """
+        Detect the bonds again from the current coordinates.
+
+        Bonds otherwise stay as they were when the species was created. Use
+        this after a reactive simulation. It replaces bonds from SMILES,
+        RDKit, a data file or ``connectivity``, and drops the stored RDKit
+        molecule with its bond orders. Atom labels, types, parameters and
+        charges are unchanged, so a ``UserWarning`` lists the bonds that
+        formed or broke.
+        """
+        before = {frozenset(edge) for edge in self.graph.edges}
+        for key in (_MOLECULE_KEY, "mdinterface_bonds"):
+            self._atoms.info.pop(key, None)
+        self._set_graph(self._atoms, self.cutoff, warn=True)
+        after = {frozenset(edge) for edge in self.graph.edges}
+
+        symbols = self._atoms.get_chemical_symbols()
+        changes = [f"{status} " + "-".join(f"{symbols[index]}{index}" for index in sorted(bond))
+                   for status, bonds in (("formed", after - before), ("broken", before - after))
+                   for bond in sorted(bonds, key=sorted)]
+        if changes:
+            more = f" and {len(changes) - 5} more" if len(changes) > 5 else ""
+            warn_user(f"{self.resname}: bonds changed: {', '.join(changes[:5])}{more}. Atom labels and parameters still "
+                      "describe the previous bonds.")
     
     def assign_calculator(self, calc=None):
         self.atoms.calc = calc
@@ -737,6 +910,8 @@ class Specie(object):
         types, indexes = self.get_atom_types(return_index=True)
         uni.add_TopologyAttr("types", types)
         uni.add_TopologyAttr("type_index", indexes)
+        molids = self.atoms.arrays.get("mol-id") if getattr(self, "_kept_types", {}) else None
+        uni.add_TopologyAttr(SourceMolIDs(np.full(len(self.atoms), -1) if molids is None else np.asarray(molids, dtype=int)))
         
         # populate with bonds and angles
         for att in ["bonds", "angles", "dihedrals", "impropers"]:
@@ -752,11 +927,12 @@ class Specie(object):
         if layered:
             layer_idxs, __ = ase.geometry.get_layers(self.atoms, [0,0,1],
                                                       tolerance=0.01)
-            groups = []
-            for idx in np.unique(layer_idxs):
-                idxs = np.where(layer_idxs == idx)[0]
-                
-                groups.append(uni.atoms[idxs])
+            # layers joined by bonds stay together: merging separate groups drops the bonds between them
+            joined = nx.Graph()
+            joined.add_nodes_from(layer_idxs.tolist())
+            joined.add_edges_from((layer_idxs[a], layer_idxs[b]) for a, b in self.bonds[0])
+            groups = [uni.atoms[np.flatnonzero(np.isin(layer_idxs, list(layers)))]
+                      for layers in sorted(nx.connected_components(joined), key=min)]
                 
             uni = mda.Merge(*groups)
             
@@ -781,8 +957,17 @@ class Specie(object):
     
     def repeat(self, rep, make_cubic=False):
         
+        reference = self._bond_reference
+        if reference is None or np.allclose(reference.positions, self.atoms.positions):
+            reference = self.atoms
+        reference = reference.copy()
+        reference.pbc = self.atoms.pbc
+        if reference.cell.rank < 3:
+            reference.set_cell(self.atoms.cell)
+        reference = reference.repeat(rep)
         atoms = self.atoms.repeat(rep)
-        multiplier = int(np.prod(rep))
+        atoms.calc = self.calc
+        multiplier = len(atoms) // len(self.atoms)
         mol = stored_molecule(self.atoms)
         if mol is not None:
             combined = Chem.Mol(mol)
@@ -794,26 +979,44 @@ class Specie(object):
                 combined = Chem.CombineMols(combined, extra)
             store_molecule(atoms, combined)
 
+        if multiplier > 1 and getattr(self, "_kept_types", {}) and "mol-id" in atoms.arrays:
+            ids = self.atoms.arrays["mol-id"]
+            span = ids.max() - ids.min() + 1
+            copies = [-2 - (ids - ids.min()) - copy * span for copy in range(1, multiplier)]
+            atoms.set_array("mol-id", np.concatenate([ids, *copies]))
+            warn_user(f"{self.resname}: tiled copies of a kept species get new molecule IDs after the highest kept ID.")
+
         if "mdinterface_bonds" in atoms.info:
-            count = len(self.atoms)
-            edges = list(self.graph.edges)
-            atoms.info["mdinterface_bonds"] = [(a + offset, b + offset) for offset in range(0, len(atoms), count) for a, b in edges]
+            atoms.info["mdinterface_bonds"] = self._repeated_edges((rep,) * 3 if np.isscalar(rep) else tuple(rep))
             atoms.set_array("topology_atom_id", np.arange(len(atoms), dtype=int))
 
         if make_cubic:  # Note: assumes orthogonal cell; off-diagonal components are discarded
             
-            xsize = [1,0,0]@atoms.cell@[1,0,0]
-            ysize = [0,1,0]@atoms.cell@[0,1,0]
-            zsize = [0,0,1]@atoms.cell@[0,0,1]
-            
-            atoms.set_cell([xsize, ysize, zsize, 90, 90, 90])
-            atoms.wrap()
+            for tiled in (atoms, reference):
+                tiled.set_cell([*np.diag(tiled.cell), 90, 90, 90])
+                tiled.wrap()
         
-        self.set_atoms(atoms)
+        self._place_atoms(atoms)
+        self._set_graph(reference, self.cutoff)
         self._tot_charge *= multiplier
         
         return
     
+    def _repeated_edges(self, rep):
+        """Bond graph edges after ``ase.Atoms.repeat(rep)``, joining each atom to its nearest periodic image."""
+        edges = np.array(self.graph.edges, dtype=int).reshape(-1, 2)
+        vectors = self.atoms.positions[edges[:, 1]] - self.atoms.positions[edges[:, 0]]
+        images = np.zeros_like(vectors, dtype=int)
+        if any(self.atoms.pbc):
+            fractions = np.linalg.solve(self.atoms.cell.complete().T, vectors.T).T
+            images = -np.round(fractions).astype(int) * self.atoms.pbc
+        tiled = []
+        for tile in np.ndindex(*rep):
+            neighbors = np.ravel_multi_index(((np.array(tile) + images) % rep).T, rep)
+            first = np.ravel_multi_index(tile, rep) * len(self.atoms) + edges[:, 0]
+            tiled += zip(first.tolist(), (neighbors * len(self.atoms) + edges[:, 1]).tolist())
+        return tiled
+
     def _find_interactions(self, path_length, tag_map, impropers=False):
         
         if not impropers:
@@ -823,11 +1026,19 @@ class Specie(object):
             
         interaction_list = []
         interaction_type = []
-        
+        # impropers that match no stored order fall back to their atom labels, with the central atom
+        # placed where its label first occurs, since its position depends on the force field
+        by_labels = {tuple(sorted(key)): key for key in tag_map} if impropers else {}
+        by_center = {key[0]: key for key in tag_map if key[1:] == ("x", "x", "x")} if impropers else {}
+
+        def central(indices):
+            return next(index for index in indices if self.graph.degree(index) == 3
+                        and all(self.graph.has_edge(index, other) for other in indices if other != index))
+
         for indices in paths:
             atoms = [self._sids[idx] for idx in indices]
             symbols = [atom.split("_")[0] for atom in atoms]
-            
+
             if tuple(atoms) in tag_map:
                 interaction_list.append(indices)
                 interaction_type.append(tag_map[tuple(atoms)])
@@ -840,6 +1051,27 @@ class Specie(object):
             elif tuple(symbols[::-1]) in tag_map:
                 interaction_list.append(indices[::-1])
                 interaction_type.append(tag_map[tuple(symbols[::-1])])
+            elif tuple(sorted(atoms)) in by_labels:
+                key = by_labels[tuple(sorted(atoms))]
+                center = central(indices)
+                free = [index for index in indices if index != center]
+                ordered = []
+                for label in key:
+                    if center is not None and label == self._sids[center]:
+                        ordered.append(center)
+                        center = None
+                    else:
+                        match = next(index for index in free if self._sids[index] == label)
+                        free.remove(match)
+                        ordered.append(match)
+                interaction_list.append(ordered)
+                interaction_type.append(tag_map[key])
+            elif by_center:
+                center = central(indices)
+                key = by_center.get(self._sids[center]) or by_center.get(self._sids[center].split("_")[0])
+                if key is not None:
+                    interaction_list.append([center, *(index for index in indices if index != center)])
+                    interaction_type.append(tag_map[key])
         
         interaction_list = np.array(interaction_list, dtype=int)
         interaction_type = np.array(interaction_type, dtype=int)
@@ -955,19 +1187,37 @@ class Specie(object):
         return
 
     def update_positions(self, positions=None, cellpar=None, atoms=None, prune_z=False):
-        
+        """
+        Replace the coordinates and cell, keeping the bonds and parameters.
+
+        Parameters
+        ----------
+        positions : array-like, optional
+            New coordinates in Å, in the current atom order.
+        cellpar : array-like, optional
+            New cell, in any form ``ase.Atoms.set_cell`` accepts.
+        atoms : ase.Atoms, optional
+            Structure to take both from instead.
+        prune_z : bool, default False
+            Shrink the cell to the atoms along Z and make Z nonperiodic.
+
+        See Also
+        --------
+        detect_bonds : Detect the bonds again from the new coordinates.
+        """
         if atoms is not None:
             positions = atoms.get_positions()
             cellpar   = atoms.get_cell()
         
         atoms = self._atoms.copy()
+        atoms.calc = self.calc
         
         if positions is not None:
             atoms.set_positions(positions)
         if cellpar is not None:
             atoms.set_cell(cellpar)
             
-        self.set_atoms(atoms, cutoff=self.cutoff, prune_z=prune_z)
+        self._place_atoms(atoms, prune_z=prune_z)
         
         return
     
@@ -987,9 +1237,7 @@ class Specie(object):
             False and supply ``species`` to ``write_gromacs_top`` to define
             all atom types before all molecule definitions.
         """
-        logger.warning(
-            "write_gromacs_itp is experimental -- verify output before production use."
-        )
+        warn_user("write_gromacs_itp is experimental -- verify output before production use.")
         from mdinterface.io.gromacswriter import write_gromacs_itp
         write_gromacs_itp(self, filename=filename, include_atomtypes=include_atomtypes)
 
@@ -1036,6 +1284,13 @@ class Specie(object):
                 values = parameter.values[:4] if kind == "dihedrals" and parameter.values[-1] is None else parameter.values
                 if any(value is None or not np.isfinite(value) for value in values):
                     errors.append(f"missing or nonfinite {kind} coefficients for {parameter.symbols}")
+        for kind, declared in getattr(self, "_kept_types", {}).items():
+            for type_id, parameter in declared.items():
+                values = (parameter.eps, parameter.sig) if kind == "atoms" else parameter.values
+                if kind == "dihedrals" and parameter.values[-1] is None:
+                    values = values[:4]
+                if any(value is None or not np.isfinite(value) for value in values):
+                    errors.append(f"missing coefficients for kept {kind[:-1]} type {type_id}")
         if errors:
             raise ValueError(f"Incomplete force field for {self.resname}: " + "; ".join(errors))
 
@@ -1057,6 +1312,15 @@ class Specie(object):
             if name in staged.atoms.arrays:
                 self.atoms.set_array(name, staged.atoms.arrays[name].copy())
         self.__dict__.update({key: getattr(staged, key) for key in attributes})
+        if self._kept_types:
+            warn_user(f"{self.resname}: re-parameterization replaced its types, so the LAMMPS type IDs kept from "
+                      "the data file are dropped.")
+            self._kept_types = {}
+        # LigParGen output is read as a data file, so its type numbers arrive as source IDs
+        self._stype = [atom.replace(source_id=None) for atom in self._stype]
+        for name in ("bonds", "angles", "dihedrals", "impropers"):
+            setattr(self, f"_old_{name}", [item.replace(source_id=None) for item in getattr(self, f"_old_{name}")])
+        self._update_topology_mappings()
 
     def parameterize(self, snippet_radius=12, charge_correction="none",
                      cap_element="H", segment_size=200):
@@ -1172,8 +1436,8 @@ class Specie(object):
         """
         if filename is None:
             filename = f"{self.resname}.gro"
-        universe = self.to_universe()
-        universe.atoms.write(filename)
+        from mdinterface.io.gromacswriter import write_gro
+        write_gro(self.to_universe().atoms, filename)
 
     def _resolve_charge(self, charge):
         target = self._tot_charge

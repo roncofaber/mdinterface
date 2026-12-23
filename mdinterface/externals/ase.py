@@ -33,12 +33,13 @@ def make_ase_calc_pyscf(specie, **pyscfargs):
     try:
         # pymbxas stuff
         from pymbxas.build.structure import ase_to_mole
-        from pymbxas.build.input_pyscf import make_pyscf_calculator
 
         # gpu4pyscf stuff
         from gpu4pyscf.tools.ase_interface import PySCF
     except ImportError:
-        raise ImportError("No PySCF and PyMBXAS stuff")
+        raise ImportError("You need to install gpu4pyscf AND pymbxas to run this.")
+
+    from mdinterface.externals.pyscf import make_calculator
     
     # load default values
     pyscf_arguments = get_default_config()
@@ -53,12 +54,14 @@ def make_ase_calc_pyscf(specie, **pyscfargs):
         pyscf_arguments["charge"] = specie._tot_charge
 
     # make pyscf mol
-    mol = ase_to_mole(specie.atoms, **pyscf_arguments)
+    is_gpu = pyscf_arguments.pop("is_gpu")
+    molecule = {key: pyscf_arguments.pop(key) for key in ("basis", "charge", "spin")}
+    mol = ase_to_mole(specie.atoms, is_gpu=is_gpu, **molecule)
 
     mol.cart = True    # PySCF uses spherical basis by default
 
     # generate pyscf calculator
-    mf = make_pyscf_calculator(mol, **pyscfargs)
+    mf = make_calculator(mol, is_gpu, **pyscf_arguments)
     
     # return ASE version
     return PySCF(method=mf)

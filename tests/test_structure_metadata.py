@@ -1,7 +1,9 @@
 import hashlib
 import json
 import logging
+import os
 import shutil
+import stat
 
 import MDAnalysis as mda
 import numpy as np
@@ -38,7 +40,7 @@ def test_exported_sparse_types_and_molecule_ids(tmp_path):
         writer.write(universe.atoms)
     description = lammps_metadata(data, universe, "full", "test")
     assert [atom["type_id"] for atom in description["atoms"]] == [2, 1, 1]
-    assert {atom["molecule_id"] for atom in description["atoms"]} == {0}
+    assert {atom["molecule_id"] for atom in description["atoms"]} == {1}
     assert [item["type_id"] for item in description["topology"]["bonds"]] == [1, 2]
     assert description["topology"]["angles"][0]["type_id"] == 1
     assert description["groups"] == {"WATR": [1, 2, 3]}
@@ -69,6 +71,9 @@ def test_simcell_optional_metadata(tmp_path, monkeypatch, atomic):
         np.testing.assert_array_equal([atom["type_id"] for atom in result["atoms"]], exported.atoms.types.astype(int))
         assert len(result["topology"]["bonds"]) == 8
         assert result["coefficients"]["Bond Coeffs"]
+        umask = os.umask(0)
+        os.umask(umask)
+        assert stat.S_IMODE((tmp_path / "data.lammps").stat().st_mode) == 0o666 & ~umask
     before = (tmp_path / "data.lammps").read_bytes()
     with pytest.raises(FileExistsError): box.write_lammps("data.lammps", metadata="structure.json")
     assert (tmp_path / "data.lammps").read_bytes() == before
@@ -115,6 +120,7 @@ def test_mixed_electrode_electrolyte_export(tmp_path, monkeypatch):
 def test_torsion_export_matches_coefficients_and_metadata(tmp_path):
     from mdinterface.core.topology import Atom, Dihedral, Improper
     from mdinterface.io.lammpswriter import write_lammps_coefficients
+    from mdinterface.io.typemap import OutputType, TypeMap
 
     universe = mda.Universe.empty(4, n_residues=1, atom_resindex=[0]*4, trajectory=True)
     for name, values in {'types': ['C_TEST']*4, 'elements': ['C']*4, 'masses': [12.011]*4,
@@ -129,16 +135,18 @@ def test_torsion_export_matches_coefficients_and_metadata(tmp_path):
     dihedral = Dihedral('C', 'C', 'C', 'C', A1=1, A2=2, A3=3, A4=4)
     improper = Improper('C', 'C', 'C', 'C', K=2, d=-1, n=2)
     atom = Atom('C', eps=0.1, sig=3)
-    atom.set_resname('TEST')
-    dihedral.set_id(17)
-    improper.set_id(29)
+    atom._assign(resname='TEST')
+    dihedral._assign(id=17)
+    improper._assign(id=29)
     path = tmp_path / 'torsions.lammps'
     with DATAWriter(str(path)) as writer:
         writer.write(universe.atoms)
     with path.open('a') as output:
         output.write('\n')
-        write_lammps_coefficients(universe, {'atoms': [atom],
-                                           'dihedrals': [dihedral], 'impropers': [improper]}, fout=output)
+        type_map = TypeMap.from_universe(universe)
+        for kind, item in (('atoms', atom), ('dihedrals', dihedral), ('impropers', improper)):
+            type_map.types[kind][1] = OutputType(item, None, ('TEST',), True)
+        write_lammps_coefficients(universe, type_map, fout=output)
     result = lammps_metadata(path, universe, 'full', 'test')
     exported = mda.Universe(str(path), format='DATA')
     for name, section, expected in [('dihedrals', 'Dihedral Coeffs', [1, 2, 3, 4]),
@@ -153,3 +161,74 @@ def test_torsion_export_matches_coefficients_and_metadata(tmp_path):
     for kind in ('dihedral', 'improper'):
         assert f'{1:12d}  {kind}s' in header
         assert f'{1:12d}  {kind} types' in header
+
+
+def test_metadata_records_type_sources(tmp_path):
+    from pathlib import Path
+    from mdinterface import Specie
+
+    specie = Specie(lammps_data=Path(__file__).parent / "data" / "lammps" / "keep_ids.data", name="KEPT")
+    specie.atoms.set_cell([30, 30, 30])
+    specie.atoms.pbc = True
+    box = SimCell(xysize=[30, 30], verbose=False)
+    box.add_prebuilt(specie)
+    box.build(padding=0)
+    box.write_lammps(str(tmp_path / "kept.lammps"), metadata=str(tmp_path / "kept.json"))
+    result = json.loads((tmp_path / "kept.json").read_text())
+    assert result["schema_version"] == 1
+    assert result["type_ids"]["atoms"][10] == {"id": 11, "source_id": 11, "species": ["KEPT"], "used": True}
+    assert result["type_ids"]["bonds"][3] == {"id": 4, "source_id": 4, "species": ["KEPT"], "used": False}
+
+    water = Water()
+    water.atoms.set_cell([30, 30, 5])
+    water.atoms.pbc = True
+    box = SimCell(xysize=[30, 30], verbose=False)
+    box.add_prebuilt(water)
+    box.build(padding=0)
+    box.write_lammps(str(tmp_path / "water.lammps"), metadata=str(tmp_path / "water.json"))
+    result = json.loads((tmp_path / "water.json").read_text())
+    assert all(entry["source_id"] is None for entries in result["type_ids"].values() for entry in entries)
+
+
+def test_written_files_record_version_and_commit(tmp_path):
+    import subprocess
+    from pathlib import Path
+    import mdinterface
+
+    root = Path(mdinterface.__file__).resolve().parents[1]
+    head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True)
+    if head.returncode:
+        pytest.skip("mdinterface is not imported from a git checkout")
+    water = Water()
+    water.atoms.set_cell([30, 30, 5])
+    water.atoms.pbc = True
+    box = SimCell(xysize=[30, 30], verbose=False)
+    box.add_prebuilt(water)
+    box.build(padding=0)
+    box.write_lammps(str(tmp_path / "w.lammps"), metadata=str(tmp_path / "w.json"))
+    generator = json.loads((tmp_path / "w.json").read_text())["generator"]
+    assert generator["version"] == mdinterface.__version__
+    assert generator["commit"].removesuffix("-dirty") == head.stdout.strip()
+    assert generator["commit"][:12] in (tmp_path / "w.lammps").read_text().splitlines()[0]
+    water.write_gro(str(tmp_path / "w.gro"))
+    assert generator["commit"][:12] in (tmp_path / "w.gro").read_text().splitlines()[0]
+
+
+def test_atoms_outside_the_box_are_written_wrapped_with_image_flags(tmp_path):
+    import re
+    from pathlib import Path
+    from mdinterface import Specie
+
+    text = (Path(__file__).parent / "data" / "lammps" / "keep_ids.data").read_text()
+    head, atoms, tail = re.split(r"(?<=Atoms # full\n\n)|(?=\nBonds)", text)
+    rows = [row + (" 1 0 -1" if row.startswith("1 ") else " 0 0 0") for row in atoms.strip().splitlines()]
+    (tmp_path / "images.data").write_text(head + "\n".join(rows) + "\n" + tail)
+    specie = Specie(lammps_data=tmp_path / "images.data", pbc=True)
+    box = SimCell(xysize=[30, 30], verbose=False)
+    box.add_prebuilt(specie)
+    box.build(padding=0)
+    box.write_lammps(str(tmp_path / "out.data"), metadata=str(tmp_path / "out.json"))
+    written = (tmp_path / "out.data").read_text()
+    assert re.search(r"^\s*1\s+\d+\s+11\s+\S+\s+2\.00000\s+2\.00000\s+2\.00000 1 0 -1$", written, re.M)
+    first = json.loads((tmp_path / "out.json").read_text())["atoms"][0]
+    assert first["position_A"] == [2.0, 2.0, 2.0]

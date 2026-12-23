@@ -172,3 +172,9 @@ class TestIons:
     def test_hydroxide_creates(self):
         oh = Hydroxide()
         assert len(oh.atoms) == 2  # OH-
+
+
+def test_metal_accepts_an_epsilon_r0_list():
+    from mdinterface.database.metals import Metal111, metal_params
+
+    assert Metal111("Au", lj=metal_params["Au"])._stype == Metal111("Au")._stype
