@@ -4,12 +4,18 @@ All notable changes to mdinterface are documented here.
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-23
+
+Preserves the types, molecule IDs and coordinates of LAMMPS data files, and fixes graphene and hexagonal slabs, layered builds, `conmodel` ion counts and polymer junction refinement. Some scripts need changes and some systems need rebuilding: read the upgrade notes first.
+
 ### Upgrade notes
 - Replace `update()`, `set_label()` and attribute assignment on `Atom`, `Bond`, `Angle`, `Dihedral` and `Improper` with `replace()`, which returns a changed copy.
 - Change a species' types with `Specie.update_type()` and `Specie.set_label()`.
 - Add 1 to molecule IDs in input scripts and analysis that select molecules of written data files by number.
 - Rebuild systems made from `Graphene()` or another slab with a non-orthogonal cell.
 - Rebuild systems made with `conmodel`.
+- Rebuild systems made with `build(layered=True)` from slabs with bonds between atomic layers.
+- Run `Polymer.refine_junctions()` again for chains built from explicit parameter lists.
 - Give atoms with different parameters different labels.
 - Pass `unbonded_elements=[]`, or declare the `Bond`, for metal complexes and oxides built from coordinates.
 - Call `Specie.detect_bonds()` after reactive runs that relied on bonds changing with the coordinates.
