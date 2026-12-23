@@ -239,13 +239,26 @@ def populate_box(
         logger.error("  >> PACKMOL failed; temporary files kept at: %s", tmpdir)
         raise
 
+def _orthogonal_repeats(cell, max_repeats=12, tolerance=0.01):
+    """Smallest number of b repeats after which the lattice repeats along Y without a shift along X."""
+    if abs(cell[0][1]) > tolerance or abs(cell[0][2]) > tolerance or abs(cell[1][2]) > tolerance:
+        raise ValueError("A non-orthogonal slab cell needs its first vector along X and its second in the XY plane.")
+    for repeats in range(1, max_repeats + 1):
+        shift = repeats * cell[1][0]
+        if abs(shift - cell[0][0] * round(shift / cell[0][0])) < tolerance:
+            return repeats
+    raise ValueError(f"The slab cell has no orthogonal supercell within {max_repeats} repeats along Y; "
+                     "build the species from an orthogonal cell.")
+
+
 def make_interface_slab(interface_uc, xsize, ysize, layers=1, center=True):
     """
     Tile a unit-cell Specie into a surface slab of the requested XY size.
 
     The unit cell is replicated in X and Y using the smallest integer repeat
     counts that cover *xsize* x *ysize* Angstroms, then repeated *layers*
-    times along Z.
+    times along Z. A non-orthogonal cell, such as a hexagonal one, is
+    repeated along Y until the tiles form an orthogonal supercell.
 
     Parameters
     ----------
@@ -265,6 +278,12 @@ def make_interface_slab(interface_uc, xsize, ysize, layers=1, center=True):
     Specie or None
         Tiled slab Specie, or ``None`` if *layers* is 0 or *interface_uc*
         is ``None``.
+
+    Raises
+    ------
+    ValueError
+        If the target or cell is not positive, or a non-orthogonal cell has no
+        small orthogonal supercell.
     """
     if layers == 0 or interface_uc is None:
         return None
@@ -277,18 +296,22 @@ def make_interface_slab(interface_uc, xsize, ysize, layers=1, center=True):
     yperiod = float(cell[1][1])
     if xperiod <= 0 or yperiod <= 0:
         raise ValueError("Slab cell must have positive X and Y lattice-vector projections.")
-    if not np.allclose(cell, np.diag(np.diag(cell))):
-        logger.warning("Non-orthogonal slab cell will be converted to an orthogonal cell during tiling.")
+    orthogonal = np.allclose(cell, np.diag(np.diag(cell)))
 
     xrep = max(1, int(np.ceil(xsize / xperiod)))
     yrep = max(1, int(np.ceil(ysize / yperiod)))
     
     slab = interface_uc.copy()
     
-    if not (xrep, yrep, 1) == (1,1,1):
+    if not orthogonal:
+        multiple = _orthogonal_repeats(cell)
+        yrep = multiple * int(np.ceil(yrep / multiple))
+        slab.repeat((xrep, yrep, 1))
+        slab.repeat((1, 1, layers), make_cubic=True)
+    elif not (xrep, yrep, 1) == (1,1,1):
         slab.repeat((xrep, yrep, 1), make_cubic=True)
     
-    if layers > 1: # helps with indexing
+    if orthogonal and layers > 1: # helps with indexing
         slab.repeat([1,1,layers])
     
     if center:

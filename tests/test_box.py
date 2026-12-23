@@ -193,18 +193,23 @@ class TestMakeInterfaceSlab:
         assert slab.atoms.cell.lengths()[0] >= target[0]
         assert slab.atoms.cell.lengths()[1] >= target[1]
 
-    def test_nonorthogonal_cell_is_tiled_and_orthogonalized(self, caplog):
-        with caplog.at_level("WARNING", logger="mdinterface.build.box"):
-            slab = make_interface_slab(
-                self.specie_with_cell([[4.0, 0.0, 0.0], [1.0, 3.0, 0.0], [0.0, 0.0, 5.0]]),
-                8.1,
-                6.1,
-            )
+    @pytest.mark.parametrize(("cell", "expected_cell"), [
+        ([[4.0, 0.0, 0.0], [1.0, 3.0, 0.0], [0.0, 0.0, 5.0]], [12.0, 12.0, 10.0]),
+        ([[4.0, 0.0, 0.0], [-2.0, 3.0, 0.0], [1.0, 1.0, 5.0]], [12.0, 12.0, 10.0]),
+    ])
+    def test_nonorthogonal_cell_tiles_to_the_same_lattice(self, cell, expected_cell):
+        slab = make_interface_slab(self.specie_with_cell(cell), 8.1, 6.1 if cell[1][0] > 0 else 9.1, layers=2)
 
-        assert np.allclose(slab.atoms.cell.lengths(), [12.0, 9.0, 5.0])
-        assert np.allclose(slab.atoms.cell.angles(), [90.0, 90.0, 90.0])
-        assert len(slab.atoms) == 9
-        assert "converted to an orthogonal cell" in caplog.text
+        assert np.allclose(slab.atoms.cell.cellpar(), [*expected_cell, 90, 90, 90])
+        slab.atoms.pbc = [True, True, False]
+        reference = Atoms("He", cell=cell, pbc=[True, True, False]).repeat((6, 6, 2))
+        for atoms in (slab.atoms, reference):
+            atoms.info["pairs"] = np.sort(atoms.get_all_distances(mic=True), axis=1)[:, 1:11]
+        assert np.allclose(slab.atoms.info["pairs"], reference.info["pairs"][0])
+
+    def test_cell_without_an_orthogonal_supercell_raises(self):
+        with pytest.raises(ValueError, match="orthogonal"):
+            make_interface_slab(self.specie_with_cell([[4.0, 0, 0], [4 / np.pi, 3.0, 0], [0, 0, 5.0]]), 8.0, 6.0)
 
     @pytest.mark.parametrize("target", [(0.0, 5.0), (5.0, -1.0)])
     def test_nonpositive_target_raises(self, target):

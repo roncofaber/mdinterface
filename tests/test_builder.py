@@ -485,10 +485,10 @@ def test_hijack_checks_atom_count_and_elements():
     box.build()
     u = box.universe
     hijack = ase.Atoms(u.atoms.elements, positions=u.atoms.positions + 0.1, cell=u.dimensions, pbc=True)
-    with pytest.raises(ValueError, match="hijack has 49 atoms but the built system has 50"):
+    with pytest.raises(ValueError, match="hijack has 59 atoms but the built system has 60"):
         box.build(hijack=hijack[:-1])
     hijack[3].symbol = "O"
-    with pytest.warns(UserWarning, match="differ from the built system at 1 of 50 atoms .first: atom 3 is O"):
+    with pytest.warns(UserWarning, match="differ from the built system at 1 of 60 atoms .first: atom 3 is O"):
         box.build(hijack=hijack)
     np.testing.assert_allclose(box.universe.atoms.positions, hijack.positions, atol=1e-5)
 
@@ -558,3 +558,74 @@ def test_two_prebuilt_layers_of_one_species_get_distinct_bonded_labels(tmp_path)
     coeffs = (tmp_path / "two.data").read_text().split("Bond Coeffs")[1].split("\n\n")[1].splitlines()
     labels = [line.split("#")[1].split("|")[0].strip() for line in coeffs]
     assert len(set(labels)) == len(labels) == 10
+
+
+@pytest.mark.parametrize("xysize", [[10, 10], [10, 8]])
+def test_graphene_tiles_to_an_intact_lattice_with_impropers(xysize):
+    from mdinterface.database import Graphene
+
+    box = SimCell(xysize=xysize, verbose=False)
+    box.add_slab(Graphene(), nlayers=2)
+    box.build(layered=True)
+    u = box.universe
+    assert len(u.bonds) == 1.5 * len(u.atoms)
+    assert np.allclose(u.bonds.values(pbc=True), 1.42, atol=0.01)
+    assert len(u.impropers) == len(u.atoms)
+    assert len(u.residues) == 2
+
+
+def test_layered_slab_keeps_bonds_between_atomic_layers():
+    import ase
+    from mdinterface.core.topology import Bond
+
+    unit = ase.Atoms("OH", positions=[[2, 2, 1], [2, 2, 1.96]], cell=[4, 4, 6], pbc=True)
+    hydroxyl = Specie(unit, bonds=Bond("O", "H", 450, 0.96), pbc=True)
+    box = SimCell(xysize=[8, 8], verbose=False)
+    box.add_slab(hydroxyl, nlayers=2)
+    box.build(layered=True)
+    assert len(box.universe.bonds) == 8
+    assert len(box.universe.residues) == 2
+
+
+def test_prebuilt_layer_with_a_sheared_cell_raises():
+    from ase.build import fcc111
+
+    box = SimCell(xysize=[10, 10], verbose=False)
+    box.add_prebuilt(Specie(fcc111("Au", (2, 2, 1), periodic=True), pbc=True))
+    with pytest.raises(ValueError, match="prebuilt"):
+        box.build()
+
+
+def test_hijack_cell_survives_stack_axis():
+    box = SimCell(xysize=[15, 15], verbose=False)
+    box.add_slab(Metal111("Au"))
+    box.build()
+    hijack = box.to_ase()
+    hijack.set_cell([18, 21, 30])
+    box.build(hijack=hijack, stack_axis="x")
+    assert np.allclose(box.universe.dimensions, [30, 21, 18, 90, 90, 90])
+    assert np.allclose(box.universe.atoms.positions[:, 2], 18 - hijack.positions[:, 0], atol=1e-4)
+    hijack.set_cell([18, 21, 30, 90, 90, 120])
+    with pytest.raises(ValueError, match="orthogonal"):
+        box.build(hijack=hijack, stack_axis="x")
+
+
+def test_build_without_atoms_raises():
+    box = SimCell(xysize=[15, 15], verbose=False)
+    box.add_vacuum(10)
+    with pytest.raises(ValueError, match="no atoms"):
+        box.build()
+
+
+@pytest.mark.integration
+def test_isotopes_convert_to_ase_and_molecule_ids_start_at_one(tmp_path, water):
+    masses = water.atoms.get_masses()
+    masses[1:] = 2.014
+    water.atoms.set_masses(masses)
+    box = SimCell(xysize=[15, 15], verbose=False)
+    box.add_solvent(water, nsolvent=np.int64(3), zdim=15, seed=1)
+    box.build()
+    assert box.to_ase().get_chemical_symbols() == ["O", "H", "H"] * 3
+    box.write_lammps(str(tmp_path / "heavy.data"))
+    rows = (tmp_path / "heavy.data").read_text().split("Atoms # full\n\n")[1].split("\n\n")[0].splitlines()
+    assert [row.split()[1] for row in rows] == list("111222333")

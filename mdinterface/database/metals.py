@@ -50,8 +50,9 @@ class Metal111(Specie):
     metal : str
         Element symbol (e.g. ``"Au"``, ``"Pt"``, ``"Cu"``).  Must be present
         in the built-in ``metal_params`` table.
-    lj : list of float, optional
-        Custom ``[epsilon (kcal/mol), r0 (Å)]`` Lennard-Jones parameters.
+    lj : list of float or dict, optional
+        Custom ``[epsilon (kcal/mol), r0 (Å)]`` Lennard-Jones parameters, or
+        ``{metal: [epsilon, sigma]}`` as in :class:`~mdinterface.core.specie.Specie`.
         Defaults to the tabulated Heinz 2008 values.
     **kwargs
         Forwarded to :class:`~mdinterface.core.specie.Specie`.
@@ -70,11 +71,10 @@ class Metal111(Specie):
         
         if lj is None:
             lj = metal_params[metal]
-            lj_copy = {metal: [lj[0], round(lj[1] / np.power(2, 1/6), 5)]}
-        else:
-            lj_copy = lj
+        if not isinstance(lj, dict):
+            lj = {metal: [lj[0], round(lj[1] / np.power(2, 1/6), 5)]}
         
-        super().__init__(atoms=slab, lj=lj_copy, **kwargs)
+        super().__init__(atoms=slab, lj=lj, **kwargs)
         
         return
     

@@ -11,7 +11,7 @@ Created on Mon Oct 28 11:30:04 2024
 # repo
 import itertools
 
-from mdinterface.core.topology import Bond, Angle, Dihedral
+from mdinterface.core.topology import Atom, Bond, Angle, Dihedral, Improper
 from mdinterface.utils.graphs import find_unique_paths_of_length, find_improper_idxs
 #%%
 
@@ -51,6 +51,29 @@ def map_types(items, declared=None):
                                                      types[i].source_id or 0, i))
     position = {old: new for new, old in enumerate(order)}
     return [types[i] for i in order], [position[i] for i in index]
+
+def index_by_label(items, index):
+    """
+    Map atom labels, or the label tuples of interactions, to type positions.
+
+    Raises
+    ------
+    ValueError
+        If two items over the same labels have different parameters.
+    """
+    table, first = {}, {}
+    for item, position in zip(items, index):
+        if isinstance(item, Atom):
+            key = group = item.label
+        else:
+            key = item.symbols
+            group = key if isinstance(item, Improper) else min(key, key[::-1])
+        other = first.setdefault(group, item)
+        if (other.coefficients, getattr(other, "mass", None)) != (item.coefficients, getattr(item, "mass", None)):
+            raise ValueError(f"{type(item).__name__} {key if isinstance(key, str) else '-'.join(key)} is given twice "
+                             f"with different parameters: {other} and {item}. Use one label per parameter set.")
+        table[key] = position
+    return table
 
 #%%
 

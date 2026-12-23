@@ -33,11 +33,13 @@ gold = Metal111("Au")
 simbox.add_slab(gold, nlayers=4)
 ```
 
+A non-orthogonal cell, such as a hexagonal one, is repeated along Y until the tiles form an orthogonal supercell, so the slab can be larger than the requested size. A cell without a small orthogonal supercell raises `ValueError`.
+
 When multiple slabs are present, each gets distinct atom-type labels (`_s0`, `_s1`, …) so their force-field parameters remain independent; its bonded types carry the same suffix in their comments and metadata annotations.
 
 ### `add_prebuilt(species, nlayers)`
 
-Like `add_slab`, but skips XY tiling — the species positions are used exactly as provided. Intended for structures taken from a previous MD run or geometry optimisation (e.g. a relaxed electrode loaded with `hijack` and then saved back as a `Specie`).
+Like `add_slab`, but skips XY tiling — the species positions are used exactly as provided, so its XY cell must be orthogonal. Intended for structures taken from a previous MD run or geometry optimisation (e.g. a relaxed electrode loaded with `hijack` and then saved back as a `Specie`).
 
 ```python
 simbox.add_prebuilt(relaxed_electrode, nlayers=1)
@@ -179,6 +181,7 @@ simbox.add_solvent(
 | `ratio` | Molar ratio for multi-solvent mixtures |
 | `solute` | `Specie` or list of `Specie` to dissolve |
 | `nsolute` | Molecule count per solute species |
+| `conmodel` | Concentration profile per solute, as a list of `(z, concentration)` arrays in Å and Molar; one ion is placed each time the cumulative ion count along z grows by one |
 | `solute_pos` | Placement region: `None`, `"center"`, or a `Region` instance. `"left"`/`"right"` strings are deprecated - pass an equivalent `Box` instead (e.g. `Box.from_bounds(...)`) |
 | `regions` | List of `FilledRegion` (from `SomeRegion(...).fill(...)`) for spatially heterogeneous sub-regions within the layer |
 | `seed` | RNG seed for the whole layer (random regions, `conmodel` positions and PACKMOL), for reproducible coordinates |
@@ -203,9 +206,9 @@ simbox.build(padding=0.5, center=False, stack_axis="z")
 |-----------|-------------|
 | `padding` | Extra space (Angstroms) added above/below each PACKMOL region |
 | `center` | Default `False`. If `True`, translate the first layer to the box midpoint using its allocated thickness, then wrap individual atoms into the box. |
-| `layered` | Keep per-layer residue numbering instead of merging |
+| `layered` | Give each atomic layer of a slab its own molecule ID, such as each sheet of a graphene stack; layers joined by the species' bonds stay one molecule |
 | `match_cell` | `True` (default): stretch all slabs to the largest XY cell, ensuring a consistent solid/liquid interface. `False`: each slab keeps its natural tiled XY. A `Specie`: lock XY to that species' cell and stretch everything else to match — useful when a pre-relaxed slab or polymer defines the cell. |
-| `hijack` | Replace positions and cell with a prebuilt `ase.Atoms` object holding the same atoms in the same order; a different atom count raises `ValueError` and differing elements warn |
+| `hijack` | Replace positions and cell with a prebuilt `ase.Atoms` object holding the same atoms in the same order; a different atom count raises `ValueError` and differing elements warn. Its frame is the Z-stacked one, which `stack_axis` then rotates |
 | `stack_axis` | Stacking direction: `"z"` (default), `"x"`, or `"y"` |
 
 Starting in 2.0.0, `center=True` places the first layer at the box midpoint. In 1.5.4 it placed that layer across the periodic boundary. For a 100 Å box whose first layer is 20 Å thick, the layer now occupies 40-60 Å instead of 90-100 Å and 0-10 Å. Update coordinate-based selections, restraints, and analysis bins accordingly. `center=False` is unchanged. Centering does not guarantee that the periodic seam falls in vacuum, and atom-wise wrapping can split other molecules across the boundary. `stack_axis` moves the centering behavior to the selected axis; `hijack` overrides the centered coordinates.
@@ -246,6 +249,8 @@ atoms = simbox.to_ase()
 # MDAnalysis Universe
 universe = simbox.universe
 ```
+
+Molecule IDs in the file start at 1, because LAMMPS reads 0 as "no molecule" in commands such as `compute chunk/atom molecule`; residue indices in Python start at 0.
 
 LAMMPS data files label each section with a style comment that describes its parameter format: `Atoms # full` or `Atoms # atomic`, `Pair Coeffs # lj/cut` (epsilon and sigma), `harmonic` bonds and angles, `opls` or five-term `multi/harmonic` dihedrals, and `cvff` impropers. LAMMPS warns when these differ from the styles defined in the input script. The comments do not choose cutoffs, Coulomb treatment or mixing. `atomic` exports contain masses, pair coefficients and positions only, without charges or bonded topology.
 

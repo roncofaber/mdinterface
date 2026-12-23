@@ -13,6 +13,7 @@ from mdinterface.io.read import read_lammps_data_file
 import logging
 import math
 from mdinterface.utils.auxiliary import _clean_charge
+from mdinterface.utils.logger import warn_user
 
 import numpy as np
 import os
@@ -185,9 +186,8 @@ def _balanced_cuts(specie, n_cuts, candidates):
             return [], [node_set]
         edge = _best_cut(node_set)
         if edge is None:
-            logger.warning(
-                "No valid cut bond found in a segment of %d atoms -- "
-                "that segment may exceed 200 atoms.", len(node_set))
+            warn_user(f"No valid cut bond found in a segment of {len(node_set)} atoms -- "
+                      "that segment may exceed 200 atoms.")
             return [], [node_set]
         i, j = edge
         available.discard(frozenset([i, j]))

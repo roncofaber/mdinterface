@@ -40,7 +40,7 @@ def test_exported_sparse_types_and_molecule_ids(tmp_path):
         writer.write(universe.atoms)
     description = lammps_metadata(data, universe, "full", "test")
     assert [atom["type_id"] for atom in description["atoms"]] == [2, 1, 1]
-    assert {atom["molecule_id"] for atom in description["atoms"]} == {0}
+    assert {atom["molecule_id"] for atom in description["atoms"]} == {1}
     assert [item["type_id"] for item in description["topology"]["bonds"]] == [1, 2]
     assert description["topology"]["angles"][0]["type_id"] == 1
     assert description["groups"] == {"WATR": [1, 2, 3]}

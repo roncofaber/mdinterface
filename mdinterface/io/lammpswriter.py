@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 from MDAnalysis.lib import util, mdamath
 from mdinterface.io.typemap import TypeMap
 from mdinterface.utils import provenance
+from mdinterface.utils.logger import warn_user
 from MDAnalysis.core.groups import requires
 from MDAnalysis.exceptions import NoDataError
 from MDAnalysis.coordinates import base
@@ -35,7 +36,7 @@ class DATAWriter(base.WriterBase):
     Angles, Dihedrals, and Impropers. This writer will write the header
     and these sections (if applicable). Atoms section is written in the
     "full" sub-style if charges are available or "molecular" sub-style
-    if they are not. Molecule id is set to 0 for all atoms.
+    if they are not. Molecule IDs count residues from 1, except in kept species.
 
     Note
     ----
@@ -198,7 +199,7 @@ class DATAWriter(base.WriterBase):
         Dihedrals, and Impropers (if these are defined) are
         written. The Atoms section is written in the "full" sub-style
         if charges are available or "molecular" sub-style if they are
-        not. Molecule id in atoms section is set to to 0.
+        not.
 
         No other sections are written to the DATA file.
         As of this writing, other sections are not parsed into the topology
@@ -292,7 +293,8 @@ def _molecule_tags(atoms):
     resindices = atoms.resindices
     source = getattr(atoms, "source_molids", None)
     if source is None or not np.any(source >= 0):
-        return resindices
+        # LAMMPS leaves molecule ID 0 out of per-molecule analysis
+        return resindices + 1
     keys, first, inverse = np.unique(np.column_stack([resindices, source]), axis=0,
                                      return_index=True, return_inverse=True)
     inverse = inverse.ravel()
@@ -311,7 +313,7 @@ def _molecule_tags(atoms):
             collided = collided or bool(kept)
             pending.extend(molecules)
     if collided:
-        logger.warning("Kept molecule IDs collide with an earlier species; its molecules are numbered after the highest kept ID.")
+        warn_user("Kept molecule IDs collide with an earlier species; its molecules are numbered after the highest kept ID.")
     tags[pending] = max(claimed) + 1 + np.arange(len(pending))
     return tags[inverse]
 
@@ -397,8 +399,8 @@ def write_lammps_coefficients(
         terms.add(5 if dihedral.values[-1] is not None else 4)
     dihedral_style = {frozenset({4}): " # opls", frozenset({5}): " # multi/harmonic"}.get(frozenset(terms), "")
     if len(terms) > 1:
-        logger.warning("Dihedral types mix four-term OPLS and five-term multi/harmonic coefficients; "
-                       "the Dihedral Coeffs section has no style comment and LAMMPS needs dihedral_style hybrid.")
+        warn_user("Dihedral types mix four-term OPLS and five-term multi/harmonic coefficients; "
+                  "the Dihedral Coeffs section has no style comment and LAMMPS needs dihedral_style hybrid.")
     _write_section(fout, "Dihedral Coeffs" + dihedral_style, dihedral_rows)
 
     improper_rows = []

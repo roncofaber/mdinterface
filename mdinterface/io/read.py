@@ -24,6 +24,7 @@ import ase.io.lammpsdata
 import ase.io.lammpsrun
 from mdinterface.core.topology import Atom, Bond, Angle, Dihedral, Improper
 from mdinterface.utils.auxiliary import mass2symbol
+from mdinterface.utils.logger import warn_user
 
 #%%
 
@@ -206,10 +207,9 @@ def _pair_table(sections):
     parse = (lambda v: (float(v[0]), float(v[1]), *map(float, v[2:4]))) if charmm else \
         (lambda v: (float(v[0]), float(v[1])))
     if charmm:
-        logger.warning(
-            "LAMMPS %s style %r: per-type LJ parameters are read, but lj/charmm mixes arithmetically "
-            "unless pair_modify sets geometric mixing, and the GROMACS export assumes geometric mixing.",
-            _section_name(key), style)
+        warn_user(
+            f"LAMMPS {_section_name(key)} style {style!r}: per-type LJ parameters are read, but lj/charmm mixes "
+            "arithmetically unless pair_modify sets geometric mixing, and the GROMACS export assumes geometric mixing.")
     pairs = _coefficient_table(sections, key, parse, ids=2 if key == "pairij_coeff" else 1)
     if charmm and pairs is not None:
         if any(len(v) == 4 and not np.allclose(v[2:], v[:2], rtol=1e-6, atol=1e-8) for v in pairs.values()):
@@ -237,7 +237,7 @@ def _pair_table(sections):
     if follows(lambda a, b: np.sqrt(a * b)):
         return table
     if follows(lambda a, b: (a + b) / 2):
-        logger.warning(
+        warn_user(
             "LAMMPS PairIJ Coeffs follow arithmetic mixing; mdinterface keeps per-type LJ parameters "
             "and its GROMACS export assumes geometric mixing."
         )
@@ -319,7 +319,7 @@ def read_lammps_data_file(filename, pbc=False, ato_start_idx=0, is_snippet=False
     ``system.info["mdinterface_types"]`` holds one type object per declared type
     and kind, including types that no row uses.
     Missing coefficient sections leave the corresponding parameters unset and
-    log a warning.
+    emit a warning.
 
     Parameters
     ----------
@@ -377,8 +377,8 @@ def read_lammps_data_file(filename, pbc=False, ato_start_idx=0, is_snippet=False
     missing = [] if pair_coeff is not None else ["pair_coeff"]
     missing += [key for section, key in _COEFFS_FOR.items() if section in sections and coeffs[key] is None]
     if missing:
-        logger.warning("LAMMPS data file %s has no %s; these parameters are left unset.",
-                       filename, ", ".join(_section_name(key) for key in missing))
+        warn_user(f"LAMMPS data file {filename} has no {', '.join(_section_name(key) for key in missing)}; "
+                  "these parameters are left unset.")
 
     atoms = []
     for atom_id, atom_type in zip(system.arrays["id"], system.arrays["type"]):

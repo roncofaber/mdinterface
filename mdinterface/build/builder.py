@@ -16,7 +16,7 @@ import shutil
 from collections import Counter
 from typing import List, Optional, Union, Tuple, Any
 
-from mdinterface.utils.auxiliary import find_smallest_missing, label_to_element
+from mdinterface.utils.auxiliary import find_smallest_missing
 from mdinterface.io.lammpswriter import DATAWriter, write_lammps_coefficients
 from mdinterface.io.typemap import _TYPE_LISTS, KINDS, build_type_map
 from mdinterface.io.gromacswriter import write_gro, write_gromacs_itp, write_gromacs_top, _prepare_species
@@ -32,7 +32,7 @@ import MDAnalysis as mda
 import numpy as np
 
 from mdinterface.utils import provenance
-from mdinterface.utils.logger import set_verbosity, log_banner, log_header, log_subheader
+from mdinterface.utils.logger import warn_user, set_verbosity, log_banner, log_header, log_subheader
 
 
 
@@ -246,8 +246,10 @@ class SimCell:
             Solute concentration in Molar (alternative to *nsolute*), rounded
             to the nearest molecule count per species. Raises ``ValueError``
             if that count is zero.
-        conmodel : dict, optional
-            Spatially varying concentration model.
+        conmodel : dict or list, optional
+            Concentration profile of each solute, indexed like *solute*, as
+            ``(z_coords, concentration)`` in Å and Molar. One ion is placed
+            each time the cumulative ion count along z grows by one.
         solute_pos : str, optional
             Solute placement strategy:
 
@@ -378,6 +380,8 @@ class SimCell:
             periodic boundary instead. Default is False.
         layered : bool
             Assign distinct molecule indices to each slab layer for LAMMPS.
+            Atomic layers joined by the species' bonds stay one molecule, so a
+            stack of graphene sheets gives one molecule per sheet.
         match_cell : bool or Specie
             Controls XY cell matching:
 
@@ -395,7 +399,8 @@ class SimCell:
             pre-relaxed structure you want to map the topology onto. It must
             hold the same atoms in the same order as the built system: a
             different atom count raises ``ValueError``, and differing element
-            symbols emit a ``UserWarning``.
+            symbols emit a ``UserWarning``. It is stacked along Z and is
+            reoriented with the system by *stack_axis*.
         stack_axis : str, optional
             Axis along which layers are stacked in the output file.
             Assembly always happens along Z; a final coordinate permutation
@@ -422,6 +427,8 @@ class SimCell:
             xsize, ysize, padding, layered, do_match
         )
 
+        if system is None:
+            raise ValueError("The cell has no atoms: add a slab or a filled solvent layer before build().")
         system.dimensions = [xsize, ysize, zdim] + [90, 90, 90]
         res_counts = Counter(res.resname for res in system.residues)
 
@@ -457,6 +464,10 @@ class SimCell:
             logger.info("  >> positions and cell overridden by hijack ase.Atoms")
 
         if stack_axis != "z":
+            xsize, ysize, zdim, *angles = map(float, system.dimensions)
+            if not np.allclose(angles, 90):
+                raise ValueError("stack_axis='x' or 'y' needs an orthogonal cell; the hijack cell has "
+                                 f"angles {angles}.")
             system, xsize, ysize = self._apply_stack_axis(system, xsize, ysize, zdim, stack_axis)
 
         self._universe = system
@@ -644,9 +655,7 @@ class SimCell:
         os.makedirs(outdir, exist_ok=True)
 
         log_header(logger, "Output")
-        logger.warning(
-            "write_gromacs is experimental -- verify output before production use."
-        )
+        warn_user("write_gromacs is experimental -- verify output before production use.")
 
         itp_basenames = []
         for sp in species:
@@ -709,11 +718,7 @@ class SimCell:
 
         system = self._universe
         positions = system.atoms.positions
-        masses    = system.atoms.masses
-        labels    = system.atoms.types
-
-        symbols = [label_to_element(lab, mas) for lab, mas in zip(labels, masses)]
-        atoms = ase.Atoms(symbols=symbols, positions=positions)
+        atoms = ase.Atoms(symbols=system.atoms.elements, positions=positions)
 
         if system.dimensions is not None:
             atoms.set_cell(system.dimensions)
@@ -808,6 +813,9 @@ class SimCell:
             layer._slab = tslab
             if tslab is None:
                 continue
+            if prebuilt and len(tslab.atoms) != layer.nlayers * len(layer.species.atoms):
+                raise ValueError(f"The prebuilt layer {layer.species.resname} has a sheared XY cell; "
+                                 "give it an orthogonal cell, or tile it with add_slab().")
             xi = np.dot([1, 0, 0], tslab.atoms.cell @ [1, 0, 0])
             yi = np.dot([0, 1, 0], tslab.atoms.cell @ [0, 1, 0])
             zi = np.dot([0, 0, 1], tslab.atoms.cell @ [0, 0, 1])
@@ -904,7 +912,8 @@ class SimCell:
                     _log_layer_result(len(solv_box.atoms), (svx, svy, svz),
                                       zdim, layer_zdim)
                 else:
-                    logger.warning("  >> empty; check packmol.log")
+                    warn_user(f"Solvent layer {ii + 1} ({solv_names}) holds no molecules and adds no thickness; "
+                              "use add_vacuum() for an empty gap.")
                     system, zdim = add_component(system, solv_box, zdim, padding=padding)
 
             elif isinstance(layer, VacuumCompartment):
@@ -973,11 +982,10 @@ class SimCell:
             x_spread = (max(xs) - min(xs)) / xsize
             y_spread = (max(ys) - min(ys)) / ysize
             if x_spread > threshold or y_spread > threshold:
-                logger.warning(
+                warn_user(
                     "Slab XY dimensions are inconsistent: "
-                    "x range [%.2f – %.2f Å], y range [%.2f – %.2f Å]. "
-                    "Consider using match_cell=True in build().",
-                    min(xs), max(xs), min(ys), max(ys),
+                    f"x range [{min(xs):.2f} – {max(xs):.2f} Å], y range [{min(ys):.2f} – {max(ys):.2f} Å]. "
+                    "Consider using match_cell=True in build()."
                 )
 
         # Check against original requested xysize.
@@ -985,11 +993,10 @@ class SimCell:
         dx = abs(xsize - req_x) / req_x
         dy = abs(ysize - req_y) / req_y
         if dx > threshold or dy > threshold:
-            logger.warning(
-                "Actual cell size (%.2f × %.2f Å) differs from requested "
-                "(%.2f × %.2f Å) by %.1f%% / %.1f%%. "
-                "The slab periodicity determines the final XY size.",
-                xsize, ysize, req_x, req_y, dx * 100, dy * 100,
+            warn_user(
+                f"Actual cell size ({xsize:.2f} × {ysize:.2f} Å) differs from requested "
+                f"({req_x:.2f} × {req_y:.2f} Å) by {dx * 100:.1f}% / {dy * 100:.1f}%. "
+                "The slab periodicity determines the final XY size."
             )
 
     @staticmethod

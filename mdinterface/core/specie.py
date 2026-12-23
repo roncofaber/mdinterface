@@ -29,6 +29,7 @@ import mdinterface.utils.map as pmap
 from mdinterface.core.topology import Atom, Improper
 from mdinterface.io.read import read_lammps_data_file
 from mdinterface.utils.auxiliary import as_list, find_smallest_missing, round_list_to_sum
+from mdinterface.utils.logger import warn_user
 from mdinterface.utils.rings import find_rings, get_rings_containing_atoms
 from mdinterface.externals import run_ligpargen, run_OBChargeModel, calculate_RESP_charges,\
     relax_structure, run_aimd
@@ -182,9 +183,9 @@ class Specie(object):
             zero_angles = pmap.zero_angles(bonds, angles)
             zero_dihedrals = pmap.zero_dihedrals(bonds, dihedrals, declared_dihedrals)
             if zero_angles or zero_dihedrals:
-                logger.warning("%s: added %d angles and %d dihedrals that the data file leaves out, with zero "
-                               "coefficients; write_lammps(zero_interactions=False) leaves out all-zero "
-                               "interactions.", lammps_data, len(zero_angles), len(zero_dihedrals))
+                warn_user(f"{lammps_data}: added {len(zero_angles)} angles and {len(zero_dihedrals)} dihedrals that the "
+                          "data file leaves out, with zero coefficients; write_lammps(zero_interactions=False) leaves "
+                          "out all-zero interactions.")
                 angles, dihedrals = angles + zero_angles, dihedrals + zero_dihedrals
         else:
             # read/update atoms atoms
@@ -622,7 +623,7 @@ class Specie(object):
         self._kept_types = declared
 
         self._stype, index = pmap.map_types(atoms, declared.get("atoms"))
-        self._smap = {atom.label: idx for atom, idx in zip(atoms, index)}
+        self._smap = pmap.index_by_label(atoms, index)
         self._sids = np.array([atom.label for atom in atoms])
 
         self._old_bonds = bonds
@@ -644,10 +645,10 @@ class Specie(object):
             items = getattr(self, f"_old_{name}")
             types, index = pmap.map_types(items + extra if kind == "b" else items, self._kept_types.get(name))
             setattr(self, f"_{kind}type", types)
-            setattr(self, f"_{kind}map", {item.symbols: idx for item, idx in zip(items, index)})
+            setattr(self, f"_{kind}map", pmap.index_by_label(items, index))
             setattr(self, f"_{kind}ids", np.array(index[:len(items)]))
             if kind == "b":
-                self._xmap = {item.symbols: idx for item, idx in zip(extra, index[len(items):])}
+                self._xmap = pmap.index_by_label(extra, index[len(items):])
 
         # Update topology to ensure consistency
         self._update_topology_indexing()
@@ -733,50 +734,12 @@ class Specie(object):
                              instances(self.dihedrals, self._dtype), instances(self.impropers, self._itype))
 
     def _cleanup_topology(self):
-        """
-        Remove topology interactions that reference deleted atoms.
-
-        This method should be called after atoms are deleted from the system
-        to ensure topology consistency.
-
-        Parameters:
-        deleted_atom_ids (list): List of atom IDs (from self._sids) that were deleted
-        """
-        
-        atom_ids = self._sids
-
-        # Clean bonds
-        valid_bonds = []
-        for bond in self._old_bonds:
-            if all(sim in atom_ids for sim in bond.symbols):
-                valid_bonds.append(bond)
-        self._old_bonds = valid_bonds
-
-        # Clean angles
-        valid_angles = []
-        for angle in self._old_angles:
-            if all(sim in atom_ids for sim in angle.symbols):
-                valid_angles.append(angle)
-        self._old_angles = valid_angles
-
-        # Clean dihedrals
-        valid_dihedrals = []
-        for dihedral in self._old_dihedrals:
-            if all(sim in atom_ids for sim in dihedral.symbols):
-                valid_dihedrals.append(dihedral)
-        self._old_dihedrals = valid_dihedrals
-
-        # Clean impropers
-        valid_impropers = []
-        for improper in self._old_impropers:
-            if all(sim in atom_ids for sim in improper.symbols):
-                valid_impropers.append(improper)
-        self._old_impropers = valid_impropers
-
-        # Update topology mappings
+        """Drop interactions whose labels, elements or wildcards match none of the remaining atoms."""
+        known = {"x", *self._sids, *(sid.split("_")[0] for sid in self._sids)}
+        for name in ("bonds", "angles", "dihedrals", "impropers"):
+            items = getattr(self, f"_old_{name}")
+            setattr(self, f"_old_{name}", [item for item in items if known.issuperset(item.symbols)])
         self._update_topology_mappings()
-
-        return
 
     def _fix_missing_interactions(self):
         
@@ -826,7 +789,9 @@ class Specie(object):
     def set_atoms(self, atoms, cutoff=1.0, prune_z=False):
         
         # make sure no mess
+        calc = atoms.calc
         atoms = atoms.copy()
+        atoms.calc = calc
         
         if prune_z:
             zmin = atoms.get_positions(wrap=True)[:,2].min()
@@ -897,11 +862,12 @@ class Specie(object):
         if layered:
             layer_idxs, __ = ase.geometry.get_layers(self.atoms, [0,0,1],
                                                       tolerance=0.01)
-            groups = []
-            for idx in np.unique(layer_idxs):
-                idxs = np.where(layer_idxs == idx)[0]
-                
-                groups.append(uni.atoms[idxs])
+            # layers joined by bonds stay together: merging separate groups drops the bonds between them
+            joined = nx.Graph()
+            joined.add_nodes_from(layer_idxs.tolist())
+            joined.add_edges_from((layer_idxs[a], layer_idxs[b]) for a, b in self.bonds[0])
+            groups = [uni.atoms[np.flatnonzero(np.isin(layer_idxs, list(layers)))]
+                      for layers in sorted(nx.connected_components(joined), key=min)]
                 
             uni = mda.Merge(*groups)
             
@@ -927,6 +893,7 @@ class Specie(object):
     def repeat(self, rep, make_cubic=False):
         
         atoms = self.atoms.repeat(rep)
+        atoms.calc = self.calc
         multiplier = len(atoms) // len(self.atoms)
         mol = stored_molecule(self.atoms)
         if mol is not None:
@@ -944,12 +911,10 @@ class Specie(object):
             span = ids.max() - ids.min() + 1
             copies = [-2 - (ids - ids.min()) - copy * span for copy in range(1, multiplier)]
             atoms.set_array("mol-id", np.concatenate([ids, *copies]))
-            logger.warning("%s: tiled copies of a kept species get new molecule IDs after the highest kept ID.", self.resname)
+            warn_user(f"{self.resname}: tiled copies of a kept species get new molecule IDs after the highest kept ID.")
 
         if "mdinterface_bonds" in atoms.info:
-            count = len(self.atoms)
-            edges = list(self.graph.edges)
-            atoms.info["mdinterface_bonds"] = [(a + offset, b + offset) for offset in range(0, len(atoms), count) for a, b in edges]
+            atoms.info["mdinterface_bonds"] = self._repeated_edges((rep,) * 3 if np.isscalar(rep) else tuple(rep))
             atoms.set_array("topology_atom_id", np.arange(len(atoms), dtype=int))
 
         if make_cubic:  # Note: assumes orthogonal cell; off-diagonal components are discarded
@@ -961,11 +926,26 @@ class Specie(object):
             atoms.set_cell([xsize, ysize, zsize, 90, 90, 90])
             atoms.wrap()
         
-        self.set_atoms(atoms)
+        self.set_atoms(atoms, cutoff=self.cutoff)
         self._tot_charge *= multiplier
         
         return
     
+    def _repeated_edges(self, rep):
+        """Bond graph edges after ``ase.Atoms.repeat(rep)``, joining each atom to its nearest periodic image."""
+        edges = np.array(self.graph.edges, dtype=int).reshape(-1, 2)
+        vectors = self.atoms.positions[edges[:, 1]] - self.atoms.positions[edges[:, 0]]
+        images = np.zeros_like(vectors, dtype=int)
+        if any(self.atoms.pbc):
+            fractions = np.linalg.solve(self.atoms.cell.complete().T, vectors.T).T
+            images = -np.round(fractions).astype(int) * self.atoms.pbc
+        tiled = []
+        for tile in np.ndindex(*rep):
+            neighbors = np.ravel_multi_index(((np.array(tile) + images) % rep).T, rep)
+            first = np.ravel_multi_index(tile, rep) * len(self.atoms) + edges[:, 0]
+            tiled += zip(first.tolist(), (neighbors * len(self.atoms) + edges[:, 1]).tolist())
+        return tiled
+
     def _find_interactions(self, path_length, tag_map, impropers=False):
         
         if not impropers:
@@ -978,6 +958,11 @@ class Specie(object):
         # impropers that match no stored order fall back to their atom labels, with the central atom
         # placed where its label first occurs, since its position depends on the force field
         by_labels = {tuple(sorted(key)): key for key in tag_map} if impropers else {}
+        by_center = {key[0]: key for key in tag_map if key[1:] == ("x", "x", "x")} if impropers else {}
+
+        def central(indices):
+            return next(index for index in indices if self.graph.degree(index) == 3
+                        and all(self.graph.has_edge(index, other) for other in indices if other != index))
 
         for indices in paths:
             atoms = [self._sids[idx] for idx in indices]
@@ -997,8 +982,7 @@ class Specie(object):
                 interaction_type.append(tag_map[tuple(symbols[::-1])])
             elif tuple(sorted(atoms)) in by_labels:
                 key = by_labels[tuple(sorted(atoms))]
-                center = next(index for index in indices if self.graph.degree(index) == 3
-                              and all(self.graph.has_edge(index, other) for other in indices if other != index))
+                center = central(indices)
                 free = [index for index in indices if index != center]
                 ordered = []
                 for label in key:
@@ -1011,6 +995,12 @@ class Specie(object):
                         ordered.append(match)
                 interaction_list.append(ordered)
                 interaction_type.append(tag_map[key])
+            elif by_center:
+                center = central(indices)
+                key = by_center.get(self._sids[center]) or by_center.get(self._sids[center].split("_")[0])
+                if key is not None:
+                    interaction_list.append([center, *(index for index in indices if index != center)])
+                    interaction_type.append(tag_map[key])
         
         interaction_list = np.array(interaction_list, dtype=int)
         interaction_type = np.array(interaction_type, dtype=int)
@@ -1132,6 +1122,7 @@ class Specie(object):
             cellpar   = atoms.get_cell()
         
         atoms = self._atoms.copy()
+        atoms.calc = self.calc
         
         if positions is not None:
             atoms.set_positions(positions)
@@ -1158,9 +1149,7 @@ class Specie(object):
             False and supply ``species`` to ``write_gromacs_top`` to define
             all atom types before all molecule definitions.
         """
-        logger.warning(
-            "write_gromacs_itp is experimental -- verify output before production use."
-        )
+        warn_user("write_gromacs_itp is experimental -- verify output before production use.")
         from mdinterface.io.gromacswriter import write_gromacs_itp
         write_gromacs_itp(self, filename=filename, include_atomtypes=include_atomtypes)
 
@@ -1236,8 +1225,8 @@ class Specie(object):
                 self.atoms.set_array(name, staged.atoms.arrays[name].copy())
         self.__dict__.update({key: getattr(staged, key) for key in attributes})
         if self._kept_types:
-            logger.warning("%s: re-parameterization replaced its types, so the LAMMPS type IDs kept from "
-                           "the data file are dropped.", self.resname)
+            warn_user(f"{self.resname}: re-parameterization replaced its types, so the LAMMPS type IDs kept from "
+                      "the data file are dropped.")
             self._kept_types = {}
         # LigParGen output is read as a data file, so its type numbers arrive as source IDs
         self._stype = [atom.replace(source_id=None) for atom in self._stype]

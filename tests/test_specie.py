@@ -2,7 +2,6 @@
 """Tests for mdinterface.core.specie.Specie."""
 
 from pathlib import Path
-import logging
 
 import numpy as np
 import pytest
@@ -265,15 +264,14 @@ def test_atom_types_from_reader_merge_without_keep_ids():
     assert len(specie._stype) == 10
 
 
-def test_lammps_data_without_pair_coeffs_loads_unset(tmp_path, caplog, monkeypatch):
-    monkeypatch.setattr(logging.getLogger("mdinterface"), "propagate", True)
+def test_lammps_data_without_pair_coeffs_loads_unset(tmp_path):
     path, text = _water_data(tmp_path)
     head, rest = text.split("Pair Coeffs", 1)
     path.write_text(head + rest[rest.index("Bond Coeffs"):])
-    with caplog.at_level(logging.WARNING, logger="mdinterface"):
+    with pytest.warns(UserWarning, match="no pair coeffs") as record:
         water = Specie(lammps_data=path)
     assert all(atom.eps is None and atom.sig is None for atom in water._stype)
-    assert any("no pair coeffs" in record.message for record in caplog.records)
+    assert record[0].filename == __file__
 
 
 def test_atomic_lammps_export_has_no_topology_and_reads_back(tmp_path):
@@ -367,14 +365,13 @@ def test_lammps_data_keeps_impropers_whose_center_is_not_the_lowest_atom():
     assert specie.impropers == [[[3, 0, 1, 2]], [0]]
 
 
-def test_reparameterization_drops_kept_ids(caplog):
+def test_reparameterization_drops_kept_ids():
     specie = Specie(lammps_data=KEEP_IDS)
     staged, attributes = specie._parameterization_copy()
-    with caplog.at_level(logging.WARNING, logger="mdinterface"):
+    with pytest.warns(UserWarning, match="type IDs kept"):
         specie._apply_parameterization(staged, attributes)
     assert specie._kept_types == {}
     assert all(t.source_id is None for t in specie._stype + specie._btype)
-    assert "type IDs kept" in caplog.text
 
 
 def test_repeated_impropers_stay_on_their_own_copy():
@@ -539,3 +536,53 @@ def test_added_interactions_replace_old_ones_over_the_same_atoms():
     pairs, types = specie.bonds
     assert [specie._btype[t].kr for p, t in zip(pairs, types) if set(p) == {i, j}] == [999]
     assert len(specie._old_bonds) == len(edges)
+
+
+def test_attached_calculator_survives_position_updates():
+    from ase.calculators.emt import EMT
+
+    specie = Specie(ase.Atoms("Cu2", positions=[[0, 0, 0], [2.5, 0, 0]]), calc=EMT())
+    specie.relax_structure(fmax=0.5)
+    specie.run_aimd(steps=1, seed=0)
+    assert specie.calc is not None
+
+
+def test_repeat_keeps_the_cutoff():
+    atoms = ase.Atoms("H2", positions=[[0, 0, 0], [0, 0, 1.5]], cell=[6, 6, 6], pbc=True)
+    specie = Specie(atoms, cutoff=2, bonds=Bond("H", "H", 1, 1), pbc=True)
+    specie.repeat([2, 1, 1])
+    assert len(specie.bonds[0]) == 2
+
+
+@pytest.mark.parametrize("topology", [
+    dict(atom_types=[Atom("O"), Atom("H", "H_1", 0.1, 1.0), Atom("H", "H_1", 0.2, 1.0)]),
+    dict(bonds=[Bond("O", "H", 450, 0.96), Bond("H", "O", 400, 0.96)]),
+    dict(extra_bonds=[Bond("H", "H", 10, 1.5), Bond("H", "H", 20, 1.5)]),
+])
+def test_conflicting_parameters_for_one_label_raise(topology):
+    with pytest.raises(ValueError, match="different parameters"):
+        Specie("H2O", **topology)
+    repeated = {key: [*items[:-1], items[-2].copy()] for key, items in topology.items()}
+    Specie("H2O", **repeated)
+
+
+def test_tiled_data_file_bonds_cross_to_the_neighbouring_copy(tmp_path):
+    from mdinterface import SimCell
+    from mdinterface.database import Graphene
+
+    box = SimCell([7, 8])
+    box.add_slab(Graphene())
+    box.build()
+    box.write_lammps(str(tmp_path / "sheet.data"))
+    sheet = Specie(lammps_data=tmp_path / "sheet.data", pbc=True)
+    sheet.repeat((2, 3, 1))
+    universe = sheet.to_universe()
+    assert len(universe.bonds) == 6 * len(box.universe.bonds)
+    assert np.allclose(universe.bonds.values(pbc=True), 1.42, atol=0.01)
+
+
+def test_ring_search_is_bounded_on_fused_cages():
+    from ase.build import molecule
+
+    rings = Specie(molecule("C60"))._find_rings()
+    assert sorted(map(len, rings)) == [5] * 12 + [6] * 20

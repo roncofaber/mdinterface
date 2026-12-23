@@ -288,3 +288,10 @@ def test_junction_refinement_leaves_chain_ends_alone(monkeypatch):
     assert all(chain._btype[t].kr == 100 for pair, t in zip(pairs, types) if frozenset(pair) in junction)
     assert all(chain._btype[t].kr != 100 for pair, t in zip(pairs, types) if not set(pair) & near)
     chain.validate_force_field()
+
+
+def test_cleanup_keeps_interactions_declared_by_element():
+    water = Specie("H2O", bonds=[Bond("O", "H", 450, 0.96), Bond("C", "H", 340, 1.09)])
+    water._cleanup_topology()
+    assert len(water.bonds[0]) == 2
+    assert len(water._old_bonds) == 1
