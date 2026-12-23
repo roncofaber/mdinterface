@@ -12,10 +12,12 @@ All notable changes to mdinterface are documented here.
 - Rebuild systems made with `conmodel`.
 - Give atoms with different parameters different labels.
 - Pass `unbonded_elements=[]`, or declare the `Bond`, for metal complexes and oxides built from coordinates.
+- Call `Specie.detect_bonds()` after reactive runs that relied on bonds changing with the coordinates.
 - Replace metal labels such as `Au_AuAuAuAuAu` with `Au_` in `lj` keys and label selections.
 
 ### Added
 - `Specie(connectivity=...)` takes bonded atom index pairs instead of detecting bonds, and `Specie(unbonded_elements=...)` selects elements that get no detected bonds.
+- `Specie.detect_bonds()` finds the bonds again in the current structure, for example after a reactive simulation.
 - Bond detection warns about pairs close to the distance limit and atoms with too many neighbours.
 - `Specie.update_type()` changes named parameters of one type, and `Specie.set_label()` renames atom-type labels in the atoms, types and interactions.
 - `Specie(extra_bonds=...)` takes bonds between the end atoms of an angle, written as bonds but kept out of the bond graph.
@@ -46,6 +48,7 @@ All notable changes to mdinterface are documented here.
 - The LigParGen error for a missing `BOSSdir` names a leftover pre-2.0 `BOSS_CONTAINER` config key, which is no longer read.
 
 ### Fixed
+- Bonds detected from coordinates stay fixed when atoms move; a stretched bond was dropped, with its angles, after a relaxation or MD run.
 - Slabs with a non-orthogonal cell, such as `Graphene()`, tile to an intact lattice at every size; many sizes had mismatched rows at the Y boundary.
 - `Graphene()` slabs carry their improper terms: `Improper("C")` with unset neighbours now applies to every three-coordinated atom of that label or element.
 - `build(layered=True)` keeps bonds between atomic layers, which were dropped.

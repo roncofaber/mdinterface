@@ -19,6 +19,7 @@ import MDAnalysis as mda
 from MDAnalysis.core.topologyattrs import AtomAttr
 from rdkit import Chem
 from mdinterface.core.chemistry import (
+    _MOLECULE_KEY,
     atoms_from_molecule, stored_molecule, perceive_molecule,
     graph_from_molecule, store_molecule,
 )
@@ -815,6 +816,10 @@ class Specie(object):
         atoms.set_array("topology_atom_id", np.arange(len(atoms), dtype=int))
 
     def set_atoms(self, atoms, cutoff=1.0, prune_z=False, warn=False):
+        self._place_atoms(atoms, prune_z=prune_z)
+        self._set_graph(self._atoms, cutoff, warn=warn)
+
+    def _place_atoms(self, atoms, prune_z=False):
         
         # make sure no mess
         calc = atoms.calc
@@ -832,6 +837,11 @@ class Specie(object):
             atoms.set_center_of_mass([0,0,0])
         
         self._atoms = atoms
+
+    def _set_graph(self, reference, cutoff, warn=False):
+        """Set the bond graph from the stored bonds, or detect it from the coordinates of *reference*."""
+        atoms = self._atoms
+        self._bond_reference = None
         mol = stored_molecule(atoms)
         if mol is not None:
             self._graph = graph_from_molecule(mol)
@@ -844,10 +854,36 @@ class Specie(object):
             self._graph.add_nodes_from((i, {"element": symbol}) for i, symbol in enumerate(atoms.get_chemical_symbols()))
             self._graph.add_edges_from((index[a], index[b]) for a, b in atoms.info["mdinterface_bonds"] if a in index and b in index)
         else:
-            self._graph = molecule_to_graph(atoms, cutoff_scale=cutoff, unbonded=self._unbonded,
+            self._graph = molecule_to_graph(reference, cutoff_scale=cutoff, unbonded=self._unbonded,
                                             bonded_pairs=self._bonded_pairs, warn=warn)
+            # repeat() detects bonds on this structure, so they do not depend on later moves
+            self._bond_reference = reference.copy()
 
-        return
+    def detect_bonds(self):
+        """
+        Detect the bonds again from the current coordinates.
+
+        Bonds otherwise stay as they were when the species was created. Use
+        this after a reactive simulation. It replaces bonds from SMILES,
+        RDKit, a data file or ``connectivity``, and drops the stored RDKit
+        molecule with its bond orders. Atom labels, types, parameters and
+        charges are unchanged, so a ``UserWarning`` lists the bonds that
+        formed or broke.
+        """
+        before = {frozenset(edge) for edge in self.graph.edges}
+        for key in (_MOLECULE_KEY, "mdinterface_bonds"):
+            self._atoms.info.pop(key, None)
+        self._set_graph(self._atoms, self.cutoff, warn=True)
+        after = {frozenset(edge) for edge in self.graph.edges}
+
+        symbols = self._atoms.get_chemical_symbols()
+        changes = [f"{status} " + "-".join(f"{symbols[index]}{index}" for index in sorted(bond))
+                   for status, bonds in (("formed", after - before), ("broken", before - after))
+                   for bond in sorted(bonds, key=sorted)]
+        if changes:
+            more = f" and {len(changes) - 5} more" if len(changes) > 5 else ""
+            warn_user(f"{self.resname}: bonds changed: {', '.join(changes[:5])}{more}. Atom labels and parameters still "
+                      "describe the previous bonds.")
     
     def assign_calculator(self, calc=None):
         self.atoms.calc = calc
@@ -921,6 +957,14 @@ class Specie(object):
     
     def repeat(self, rep, make_cubic=False):
         
+        reference = self._bond_reference
+        if reference is None or np.allclose(reference.positions, self.atoms.positions):
+            reference = self.atoms
+        reference = reference.copy()
+        reference.pbc = self.atoms.pbc
+        if reference.cell.rank < 3:
+            reference.set_cell(self.atoms.cell)
+        reference = reference.repeat(rep)
         atoms = self.atoms.repeat(rep)
         atoms.calc = self.calc
         multiplier = len(atoms) // len(self.atoms)
@@ -948,14 +992,12 @@ class Specie(object):
 
         if make_cubic:  # Note: assumes orthogonal cell; off-diagonal components are discarded
             
-            xsize = [1,0,0]@atoms.cell@[1,0,0]
-            ysize = [0,1,0]@atoms.cell@[0,1,0]
-            zsize = [0,0,1]@atoms.cell@[0,0,1]
-            
-            atoms.set_cell([xsize, ysize, zsize, 90, 90, 90])
-            atoms.wrap()
+            for tiled in (atoms, reference):
+                tiled.set_cell([*np.diag(tiled.cell), 90, 90, 90])
+                tiled.wrap()
         
-        self.set_atoms(atoms, cutoff=self.cutoff)
+        self._place_atoms(atoms)
+        self._set_graph(reference, self.cutoff)
         self._tot_charge *= multiplier
         
         return
@@ -1145,7 +1187,24 @@ class Specie(object):
         return
 
     def update_positions(self, positions=None, cellpar=None, atoms=None, prune_z=False):
-        
+        """
+        Replace the coordinates and cell, keeping the bonds and parameters.
+
+        Parameters
+        ----------
+        positions : array-like, optional
+            New coordinates in Å, in the current atom order.
+        cellpar : array-like, optional
+            New cell, in any form ``ase.Atoms.set_cell`` accepts.
+        atoms : ase.Atoms, optional
+            Structure to take both from instead.
+        prune_z : bool, default False
+            Shrink the cell to the atoms along Z and make Z nonperiodic.
+
+        See Also
+        --------
+        detect_bonds : Detect the bonds again from the new coordinates.
+        """
         if atoms is not None:
             positions = atoms.get_positions()
             cellpar   = atoms.get_cell()
@@ -1158,7 +1217,7 @@ class Specie(object):
         if cellpar is not None:
             atoms.set_cell(cellpar)
             
-        self.set_atoms(atoms, cutoff=self.cutoff, prune_z=prune_z, warn=True)
+        self._place_atoms(atoms, prune_z=prune_z)
         
         return
     

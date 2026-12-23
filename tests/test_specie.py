@@ -638,3 +638,42 @@ def test_connectivity_replaces_detection():
 def test_doubtful_detected_bonds_warn(atoms, message):
     with pytest.warns(UserWarning, match=message):
         Specie(atoms)
+
+
+def _stretched(specie):
+    atoms = specie.atoms.copy()
+    atoms.set_distance(0, 1, 3.0, fix=0)
+    return atoms
+
+
+def test_detected_bonds_stay_when_atoms_move():
+    water = Specie("H2O", bonds=Bond("O", "H", 450, 0.96), angles=Angle("H", "O", "H", 55, 104.5))
+    water.update_positions(atoms=_stretched(water))
+    assert (len(water.bonds[0]), len(water.angles[0])) == (2, 1)
+    water.atoms.set_cell([8, 8, 8])
+    water.repeat((2, 1, 1))
+    assert set(water.graph.edges) == {(0, 1), (0, 2), (3, 4), (3, 5)}
+
+
+def test_moved_crystal_repeats_with_its_original_bonds():
+    from mdinterface.database import Graphene
+
+    sheet = Graphene()
+    positions = sheet.atoms.positions.copy()
+    positions[1, :2] += [0.6, 0.0]
+    sheet.update_positions(positions=positions)
+    sheet.repeat((3, 3, 1))
+    assert all(degree == 3 for _, degree in sheet.graph.degree)
+
+
+@pytest.mark.parametrize("source", [dict(smiles="O"), dict(atoms="H2O"), dict(atoms="H2O", connectivity=[(0, 1), (0, 2)])])
+def test_detect_bonds_uses_the_current_structure(source):
+    water = Specie(**source)
+    water.update_positions(atoms=_stretched(water))
+    assert water.graph.number_of_edges() == 2
+    with pytest.warns(UserWarning, match="broken O0-H1"):
+        water.detect_bonds()
+    assert set(water.graph.edges) == {(0, 2)}
+    water.update_positions(positions=water.atoms.positions * 1.0)
+    assert set(water.graph.edges) == {(0, 2)}
+    assert set(Specie(water.atoms).graph.edges) == {(0, 2)}

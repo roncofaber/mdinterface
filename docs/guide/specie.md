@@ -108,7 +108,16 @@ Bonds come from the SMILES, RDKit molecule or data file when there is one. For o
 co2 = Specie(mol, connectivity=[(0, 1), (0, 2)])  # these bonds only; [] for none
 ```
 
-Detection bonds two atoms closer than the sum of their covalent radii plus 0.4 Å; `cutoff` scales the radii. It runs again when the coordinates change. A `UserWarning` names pairs within 0.1 Å of that limit and atoms with too many neighbours, such as hydrogen with two.
+Detection bonds two atoms closer than the sum of their covalent radii plus 0.4 Å; `cutoff` scales the radii. A `UserWarning` names pairs within 0.1 Å of that limit and atoms with too many neighbours, such as hydrogen with two.
+
+Bonds stay fixed when atoms move, whatever their source. After a reactive simulation, call `detect_bonds()` to find them again in the current structure:
+
+```python
+specie.run_aimd(calc=calc, steps=1000)
+specie.detect_bonds()  # warns which bonds formed or broke
+```
+
+This also replaces bonds from SMILES or a data file and drops SMILES bond orders. Atom labels, types and parameters are unchanged.
 
 Metals get no detected bonds. To change that:
 
