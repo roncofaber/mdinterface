@@ -16,14 +16,22 @@ logger = logging.getLogger(__name__)
 
 #%%
 
+def make_calculator(mol, is_gpu, **kwargs):
+    """PySCF calculator from pymbxas, whose GPU argument is ``gpu`` up to 0.5 and ``is_gpu`` later."""
+    import inspect
+
+    from pymbxas.build.input_pyscf import make_pyscf_calculator
+
+    name = "is_gpu" if "is_gpu" in inspect.signature(make_pyscf_calculator).parameters else "gpu"
+    return make_pyscf_calculator(mol, **{name: is_gpu}, **kwargs)
+
+
 def calculate_RESP_charges(specie, basis='def2-svpd', xc="b3lyp", calc_type="RKS",
                            gpu=True, optimize=False, maxit=250, charge=None):
     
     try:
         from gpu4pyscf.pop import esp
         from pymbxas.build.structure import ase_to_mole, mole_to_ase
-        from pymbxas.build.input_pyscf import make_pyscf_calculator
-        from pymbxas.md.solvers import Geometry_optimizer
     except ImportError:
         raise ImportError("You need to install gpu4pyscf AND pymbxas to run this.")
     
@@ -33,22 +41,18 @@ def calculate_RESP_charges(specie, basis='def2-svpd', xc="b3lyp", calc_type="RKS
     # make pyscf mol
     mol = ase_to_mole(specie.atoms, basis=basis, charge=specie._resolve_charge(charge))
 
-    # generate calculator
-    mf = make_pyscf_calculator(mol, xc=xc, calc_type=calc_type, gpu=gpu)
-
     atoms = specie._atoms
     if optimize:
         logger.info("  >> geometry optimization (max 100 steps)")
-        gopt = Geometry_optimizer(mf)
-        gopt.optimize(100)
-        mol = gopt.mol_eq
+        from pyscf.geomopt.geometric_solver import optimize as optimize_geometry
+        mol = optimize_geometry(make_calculator(mol, gpu, xc=xc, calc_type=calc_type), maxsteps=100)
         atoms = mole_to_ase(mol)
         logger.info("  >> geometry optimized")
 
     mol.cart = True    # PySCF uses spherical basis by default
 
     # run calculation and calculate density matrix
-    mf = make_pyscf_calculator(mol, xc=xc, calc_type=calc_type, gpu=gpu)
+    mf = make_calculator(mol, gpu, xc=xc, calc_type=calc_type)
     logger.debug("  >> SCF kernel")
     mf.kernel()
     dm = mf.make_rdm1()
